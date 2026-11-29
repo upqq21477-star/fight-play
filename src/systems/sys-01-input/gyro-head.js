@@ -1,0 +1,220 @@
+/*
+ * 陀螺儀頭部追蹤（v12，實驗功能，預設關）：手機＝頭，參考手機 VR（Cardboard／magic window）。純函式，不碰 DOM。
+ *
+ * 來源與取捨（研究紀錄 14）：
+ *   - Cardboard SDK：重新置中只歸零 yaw；頸部模型只改位置、不改方向；
+ *     偏移向量 (0, 0.075, -0.080) 公尺，offset = R·v − (0, 0.075, 0)。
+ *   - 手持玩法和戴頭盔不同：平常握姿不是水平，所以校正時把「整個姿勢」（含前後、左右）記成中立。
+ *   - 頸部 7.5 公分在 15° 只移 2 公分，不夠閃拳，所以同一套算法改用「從腰部彎」的轉軸長度（可調）。
+ *   - 不加平滑（VR 延遲目標 < 20 ms），只在算位移前扣掉死區。
+ *   - 不用 yaw：遊戲自動面向對手。
+ *
+ * 輸入二選一：
+ *   deviceorientation（瀏覽器已做感測融合，優先）：{alpha, beta, gamma}（度）
+ *   devicemotion 備援：accelerationIncludingGravity {x, y, z}（只有重力，較不穩，會受手抖影響）
+ * 兩種都換成「相對中立姿勢、在中立時手機座標系裡的旋轉向量」，再換到遊戲的左右／上下軸。
+ */
+
+export const GYRO_HEAD_DEFAULTS = Object.freeze({
+  deadDeg: 2,          // 死區：比這小的歪斜不移動頭
+  pivotCm: 55,         // 轉軸長度：從腰部彎（Cardboard 頸部模型是 7.5 公分）
+  leanMaxCm: 18,       // 頭部最大側移
+  duckMaxCm: 25,       // 頭部最大下沉
+  slipCm: 9,           // 側移超過＝閃身
+  duckCm: 12,          // 下沉超過＝下潛
+  viewPct: 100,        // 畫面跟著手機轉多少（100＝地平線跟真實世界一樣水平）
+  invertRoll: false,
+  invertPitch: false,
+  gravityLowPass: 0.25 // 只用重力備援時的低通係數（每筆）
+});
+
+const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// ---- 四元數（{x,y,z,w}） ----
+export function quatMul(a, b) {
+  return {
+    x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+    y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+  };
+}
+export const quatConj = q => ({ x: -q.x, y: -q.y, z: -q.z, w: q.w });
+export function quatFromAxisAngle(ax, ay, az, rad) {
+  const n = Math.hypot(ax, ay, az) || 1, s = Math.sin(rad / 2) / n;
+  return { x: ax * s, y: ay * s, z: az * s, w: Math.cos(rad / 2) };
+}
+
+/** W3C Device Orientation：R = Rz(alpha)·Rx(beta)·Ry(gamma)，手機座標 → 地球座標。 */
+export function quatFromDeviceOrientation(alpha, beta, gamma) {
+  const qz = quatFromAxisAngle(0, 0, 1, (alpha || 0) * D2R);
+  const qx = quatFromAxisAngle(1, 0, 0, beta * D2R);
+  const qy = quatFromAxisAngle(0, 1, 0, gamma * D2R);
+  return quatMul(quatMul(qz, qx), qy);
+}
+
+/** 反過來（測試與模擬用）：四元數 → W3C alpha/beta/gamma（Z-X'-Y''）。 */
+export function deviceOrientationFromQuat(q) {
+  const { x, y, z, w } = q;
+  // 旋轉矩陣
+  const m = [
+    [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+    [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+    [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]
+  ];
+  // R = Rz(a)Rx(b)Ry(g)：m[2][1] = sin b；m[2][0] = -cos b sin g；m[2][2] = cos b cos g；m[0][1] = -sin a cos b；m[1][1] = cos a cos b
+  const beta = Math.asin(clamp(m[2][1], -1, 1));
+  const gamma = Math.atan2(-m[2][0], m[2][2]);
+  const alpha = Math.atan2(-m[0][1], m[1][1]);
+  return { alpha: ((alpha * R2D) % 360 + 360) % 360, beta: beta * R2D, gamma: gamma * R2D };
+}
+
+/** 從 q0 轉到 q1 的旋轉，表示成 q0 當時手機座標系裡的旋轉向量（弧度）。 */
+export function relativeRotationVector(q0, q1) {
+  let r = quatMul(quatConj(q0), q1);
+  if (r.w < 0) r = { x: -r.x, y: -r.y, z: -r.z, w: -r.w };
+  const s = Math.hypot(r.x, r.y, r.z);
+  if (s < 1e-9) return [0, 0, 0];
+  const ang = 2 * Math.atan2(s, r.w);
+  return [r.x / s * ang, r.y / s * ang, r.z / s * ang];
+}
+
+/** 重力備援：從中立重力轉到現在重力的最小旋轉 → 手機自己的旋轉向量（方向相反，因為重力在手機座標裡反著轉）。 */
+export function rotationVectorFromGravity(g0, g1) {
+  const n0 = Math.hypot(g0.x, g0.y, g0.z), n1 = Math.hypot(g1.x, g1.y, g1.z);
+  if (n0 < 1e-6 || n1 < 1e-6) return [0, 0, 0];
+  const a = [g0.x / n0, g0.y / n0, g0.z / n0], b = [g1.x / n1, g1.y / n1, g1.z / n1];
+  const c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const s = Math.hypot(...c), d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  if (s < 1e-9) return [0, 0, 0];
+  const ang = Math.atan2(s, d);
+  return [-c[0] / s * ang, -c[1] / s * ang, -c[2] / s * ang];
+}
+
+/**
+ * 有效畫面角度：screen.orientation.angle，加上「直拿時遊戲整個畫面轉 90°」。
+ * 遊戲的右方＝Rz(−角度)·手機 X；上方＝Rz(−角度)·手機 Y；Z 一律朝向玩家。
+ */
+export function effectiveScreenAngle(screenAngleDeg, cssRotated) {
+  return (((screenAngleDeg || 0) + (cssRotated ? 90 : 0)) % 360 + 360) % 360;
+}
+
+/**
+ * 旋轉向量 → 遊戲角度（度）
+ *   rollRight：手機順時針轉（上緣往右）＝頭往右歪，正。
+ *   pitchDown：手機上緣往外倒、螢幕朝上（像低頭看）＝頭往前低，正。
+ *   yaw：只回報，不使用。
+ */
+export function gameAnglesFromRotation(v, effAngleDeg, cfg = GYRO_HEAD_DEFAULTS) {
+  const a = -effAngleDeg * D2R;
+  const right = [Math.cos(a), Math.sin(a), 0], up = [-Math.sin(a), Math.cos(a), 0];
+  let rollRight = -v[2] * R2D;
+  let pitchDown = -(v[0] * right[0] + v[1] * right[1]) * R2D;
+  const yaw = (v[0] * up[0] + v[1] * up[1]) * R2D;
+  if (cfg.invertRoll) rollRight = -rollRight;
+  if (cfg.invertPitch) pitchDown = -pitchDown;
+  return { rollRight, pitchDown, yaw };
+}
+
+const soft = (deg, dead) => Math.sign(deg) * Math.max(0, Math.abs(deg) - dead);
+
+/**
+ * 角度 → 頭部位移（公尺）與畫面旋轉（弧度）。
+ * 側移用轉軸模型：L·sin(roll)（Cardboard 頸部模型同式，只是 L 換成腰部轉軸）。
+ * 前傾不往前移（不改距離判定），改成往下沉：L·sin(pitch)。後仰不動。
+ */
+export function headPoseFromAngles(angles, cfg = GYRO_HEAD_DEFAULTS) {
+  const c = { ...GYRO_HEAD_DEFAULTS, ...cfg };
+  const L = c.pivotCm / 100;
+  const r = soft(angles.rollRight, c.deadDeg) * D2R;
+  const p = Math.max(0, soft(angles.pitchDown, c.deadDeg)) * D2R;
+  const lateral = clamp(L * Math.sin(r), -c.leanMaxCm / 100, c.leanMaxCm / 100);
+  const drop = clamp(L * Math.sin(p), 0, c.duckMaxCm / 100);
+  const k = c.viewPct / 100;
+  return {
+    lateral, drop,
+    viewRoll: -angles.rollRight * D2R * k,  // three.js camera.rotateZ：負＝往右歪（地平線保持水平）
+    viewPitch: -angles.pitchDown * D2R * k  // camera.rotateX：負＝往下看
+  };
+}
+
+export function createGyroHeadState() {
+  return { source: null, q: null, g: null, neutralQ: null, neutralG: null, count: 0, lastT: null, slipArmed: true, duckArmed: true };
+}
+
+/** 收一筆感測資料。sample = {t, alpha, beta, gamma} 或 {t, gx, gy, gz}。 */
+export function pushGyroSample(state, sample, cfg = GYRO_HEAD_DEFAULTS) {
+  const c = { ...GYRO_HEAD_DEFAULTS, ...cfg };
+  const next = { ...state, count: state.count + 1, lastT: sample.t };
+  if (Number.isFinite(sample.beta) && Number.isFinite(sample.gamma)) {
+    next.source = "orientation";
+    next.q = quatFromDeviceOrientation(sample.alpha, sample.beta, sample.gamma);
+  } else if (Number.isFinite(sample.gx) && Number.isFinite(sample.gy) && Number.isFinite(sample.gz)) {
+    if (state.source === "orientation") return { ...next, count: state.count }; // 有融合資料時忽略重力
+    next.source = "gravity";
+    const k = state.g ? c.gravityLowPass : 1;
+    const g0 = state.g || { x: sample.gx, y: sample.gy, z: sample.gz };
+    next.g = { x: g0.x + (sample.gx - g0.x) * k, y: g0.y + (sample.gy - g0.y) * k, z: g0.z + (sample.gz - g0.z) * k };
+  } else {
+    return { ...next, count: state.count };
+  }
+  return next;
+}
+
+/** 把目前姿勢記成中立（校正／重新置中）。沒有資料時回傳原狀態。 */
+export function recenterGyroHead(state) {
+  if (state.source === "orientation" && state.q) return { ...state, neutralQ: state.q, neutralG: null, slipArmed: true, duckArmed: true };
+  if (state.source === "gravity" && state.g) return { ...state, neutralG: state.g, neutralQ: null, slipArmed: true, duckArmed: true };
+  return state;
+}
+
+export function isCalibrated(state) {
+  return !!((state.source === "orientation" && state.neutralQ) || (state.source === "gravity" && state.neutralG));
+}
+
+/** 相對中立的旋轉向量；還沒校正時回傳 null。 */
+export function currentRotation(state) {
+  if (state.source === "orientation" && state.neutralQ && state.q) return relativeRotationVector(state.neutralQ, state.q);
+  if (state.source === "gravity" && state.neutralG && state.g) return rotationVectorFromGravity(state.neutralG, state.g);
+  return null;
+}
+
+/**
+ * 每幀讀取：角度、頭部姿勢，與閃身／下潛觸發（超過門檻觸發一次；回到門檻一半以內才重新上膛）。
+ */
+export function readGyroHead(state, effAngleDeg, cfg = GYRO_HEAD_DEFAULTS) {
+  const c = { ...GYRO_HEAD_DEFAULTS, ...cfg };
+  const v = currentRotation(state);
+  if (!v) return { state, valid: false, angles: { rollRight: 0, pitchDown: 0, yaw: 0 }, pose: { lateral: 0, drop: 0, viewRoll: 0, viewPitch: 0 }, slip: 0, duck: false };
+  const angles = gameAnglesFromRotation(v, effAngleDeg, c);
+  const pose = headPoseFromAngles(angles, c);
+  const next = { ...state };
+  let slip = 0, duck = false;
+  const latCm = pose.lateral * 100, dropCm = pose.drop * 100;
+  if (next.slipArmed && Math.abs(latCm) >= c.slipCm) { slip = Math.sign(latCm); next.slipArmed = false; }
+  else if (!next.slipArmed && Math.abs(latCm) <= c.slipCm / 2) next.slipArmed = true;
+  if (next.duckArmed && dropCm >= c.duckCm) { duck = true; next.duckArmed = false; }
+  else if (!next.duckArmed && dropCm <= c.duckCm / 2) next.duckArmed = true;
+  return { state: next, valid: true, angles, pose, slip, duck };
+}
+
+/**
+ * 校正用：最近一段時間的晃動量（度）。samples = [{t, v:[x,y,z]}]（相對任一固定參考的旋轉向量）。
+ * 回傳窗口內兩兩最大角距離的近似（對第一筆的最大偏差 ×2 上限）。
+ */
+export function stillnessDeg(samples, windowMs, nowT) {
+  const inWin = samples.filter(s => s.t >= nowT - windowMs);
+  if (inWin.length < 2 || inWin[0].t > nowT - windowMs * 0.9) return Infinity;
+  const ref = inWin[0].v;
+  let m = 0;
+  for (const s of inWin) m = Math.max(m, Math.hypot(s.v[0] - ref[0], s.v[1] - ref[1], s.v[2] - ref[2]));
+  return m * R2D;
+}
+
+/** 目前姿勢相對「某個參考姿勢」的旋轉向量（校正時判斷是否靜止用）。 */
+export function rotationFromReference(state, ref) {
+  if (state.source === "orientation" && state.q && ref.q) return relativeRotationVector(ref.q, state.q);
+  if (state.source === "gravity" && state.g && ref.g) return rotationVectorFromGravity(ref.g, state.g);
+  return null;
+}

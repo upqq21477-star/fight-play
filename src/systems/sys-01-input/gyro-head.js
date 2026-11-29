@@ -20,8 +20,10 @@ export const GYRO_HEAD_DEFAULTS = Object.freeze({
   pivotCm: 55,         // 轉軸長度：從腰部彎（Cardboard 頸部模型是 7.5 公分）
   leanMaxCm: 18,       // 頭部最大側移
   duckMaxCm: 25,       // 頭部最大下沉
+  fwdMaxCm: 15,        // v16：頭部最大前傾（往對手方向）
   slipCm: 9,           // 側移超過＝閃身
-  duckCm: 12,          // 下沉超過＝下潛
+  duckCm: 12,          // v16：前傾超過這個距離、而且倒得夠快＝下潛（慢慢倒＝只是前傾）
+  duckRate: 80,        // v16：下潛要的前倒速度（度／秒）
   viewPct: 100,        // 畫面跟著手機轉多少（100＝地平線跟真實世界一樣水平）
   invertRoll: false,
   invertPitch: false,
@@ -122,7 +124,8 @@ const soft = (deg, dead) => Math.sign(deg) * Math.max(0, Math.abs(deg) - dead);
 /**
  * 角度 → 頭部位移（公尺）與畫面旋轉（弧度）。
  * 側移用轉軸模型：L·sin(roll)（Cardboard 頸部模型同式，只是 L 換成腰部轉軸）。
- * 前傾不往前移（不改距離判定），改成往下沉：L·sin(pitch)。後仰不動。
+ * v16 前傾（使用者 2026-11-29：前傾也用陀螺儀）：頭往前 L·sin(pitch)（上限 fwdMaxCm），
+ * 同時自然下沉 L·(1−cos(pitch))。後仰不動。v12～v15 是把前傾全部換成下沉、不往前。
  */
 export function headPoseFromAngles(angles, cfg = GYRO_HEAD_DEFAULTS) {
   const c = { ...GYRO_HEAD_DEFAULTS, ...cfg };
@@ -130,17 +133,18 @@ export function headPoseFromAngles(angles, cfg = GYRO_HEAD_DEFAULTS) {
   const r = soft(angles.rollRight, c.deadDeg) * D2R;
   const p = Math.max(0, soft(angles.pitchDown, c.deadDeg)) * D2R;
   const lateral = clamp(L * Math.sin(r), -c.leanMaxCm / 100, c.leanMaxCm / 100);
-  const drop = clamp(L * Math.sin(p), 0, c.duckMaxCm / 100);
+  const forward = clamp(L * Math.sin(p), 0, c.fwdMaxCm / 100);
+  const drop = clamp(L * (1 - Math.cos(p)), 0, c.duckMaxCm / 100);
   const k = c.viewPct / 100;
   return {
-    lateral, drop,
+    lateral, forward, drop,
     viewRoll: -angles.rollRight * D2R * k,  // three.js camera.rotateZ：負＝往右歪（地平線保持水平）
     viewPitch: -angles.pitchDown * D2R * k  // camera.rotateX：負＝往下看
   };
 }
 
 export function createGyroHeadState() {
-  return { source: null, q: null, g: null, neutralQ: null, neutralG: null, count: 0, lastT: null, slipArmed: true, duckArmed: true };
+  return { source: null, q: null, g: null, neutralQ: null, neutralG: null, count: 0, lastT: null, slipArmed: true, duckArmed: true, hist: [] };
 }
 
 /** 收一筆感測資料。sample = {t, alpha, beta, gamma} 或 {t, gx, gy, gz}。 */
@@ -162,10 +166,13 @@ export function pushGyroSample(state, sample, cfg = GYRO_HEAD_DEFAULTS) {
   return next;
 }
 
+// 重新置中那一刻＝角度 0（之後算角速度的起點）
+const neutralHist = state => (Number.isFinite(state.lastT) ? [{ t: state.lastT, roll: 0, pitch: 0, yaw: 0 }] : []);
+
 /** 把目前姿勢記成中立（校正／重新置中）。沒有資料時回傳原狀態。 */
 export function recenterGyroHead(state) {
-  if (state.source === "orientation" && state.q) return { ...state, neutralQ: state.q, neutralG: null, slipArmed: true, duckArmed: true };
-  if (state.source === "gravity" && state.g) return { ...state, neutralG: state.g, neutralQ: null, slipArmed: true, duckArmed: true };
+  if (state.source === "orientation" && state.q) return { ...state, neutralQ: state.q, neutralG: null, slipArmed: true, duckArmed: true, hist: neutralHist(state) };
+  if (state.source === "gravity" && state.g) return { ...state, neutralG: state.g, neutralQ: null, slipArmed: true, duckArmed: true, hist: neutralHist(state) };
   return state;
 }
 
@@ -181,22 +188,43 @@ export function currentRotation(state) {
 }
 
 /**
- * 每幀讀取：角度、頭部姿勢，與閃身／下潛觸發（超過門檻觸發一次；回到門檻一半以內才重新上膛）。
+ * 角速度（度／秒）：最近一段角度紀錄裡，和約 windowMs 之前那一筆相比。
+ * turnRight：手機像轉頭一樣往右轉（繞螢幕的上下軸）＝身體往右轉，正。yaw 正＝往左轉（右手定則，螢幕法線朝使用者）。
+ */
+export function gyroRates(hist, windowMs = 100) {
+  const zero = { rollRight: 0, pitchDown: 0, turnRight: 0 };
+  if (!hist || hist.length < 2) return zero;
+  const last = hist[hist.length - 1];
+  let ref = hist[0];
+  for (const h of hist) { if (h.t <= last.t - windowMs) ref = h; else break; }
+  const dt = (last.t - ref.t) / 1000;
+  if (dt <= 0.004) return zero;
+  return { rollRight: (last.roll - ref.roll) / dt, pitchDown: (last.pitch - ref.pitch) / dt, turnRight: -(last.yaw - ref.yaw) / dt };
+}
+
+/**
+ * 每幀讀取：角度、頭部姿勢、角速度，與閃身／下潛觸發（超過門檻觸發一次；回到門檻一半以內才重新上膛）。
+ * v16 下潛：前傾超過 duckCm 而且前倒速度 ≥ duckRate；慢慢倒下去只是前傾，不會下潛。
  */
 export function readGyroHead(state, effAngleDeg, cfg = GYRO_HEAD_DEFAULTS) {
   const c = { ...GYRO_HEAD_DEFAULTS, ...cfg };
   const v = currentRotation(state);
-  if (!v) return { state, valid: false, angles: { rollRight: 0, pitchDown: 0, yaw: 0 }, pose: { lateral: 0, drop: 0, viewRoll: 0, viewPitch: 0 }, slip: 0, duck: false };
+  if (!v) return { state, valid: false, angles: { rollRight: 0, pitchDown: 0, yaw: 0 }, pose: { lateral: 0, forward: 0, drop: 0, viewRoll: 0, viewPitch: 0 }, rates: { rollRight: 0, pitchDown: 0, turnRight: 0 }, slip: 0, duck: false };
   const angles = gameAnglesFromRotation(v, effAngleDeg, c);
   const pose = headPoseFromAngles(angles, c);
   const next = { ...state };
+  const t = Number.isFinite(state.lastT) ? state.lastT : 0;
+  const hist = (state.hist || []).filter(h => h.t >= t - 300 && h.t <= t);
+  if (!hist.length || hist[hist.length - 1].t !== t) hist.push({ t, roll: angles.rollRight, pitch: angles.pitchDown, yaw: angles.yaw });
+  next.hist = hist;
+  const rates = gyroRates(hist);
   let slip = 0, duck = false;
-  const latCm = pose.lateral * 100, dropCm = pose.drop * 100;
+  const latCm = pose.lateral * 100, fwdCm = pose.forward * 100;
   if (next.slipArmed && Math.abs(latCm) >= c.slipCm) { slip = Math.sign(latCm); next.slipArmed = false; }
   else if (!next.slipArmed && Math.abs(latCm) <= c.slipCm / 2) next.slipArmed = true;
-  if (next.duckArmed && dropCm >= c.duckCm) { duck = true; next.duckArmed = false; }
-  else if (!next.duckArmed && dropCm <= c.duckCm / 2) next.duckArmed = true;
-  return { state: next, valid: true, angles, pose, slip, duck };
+  if (next.duckArmed && fwdCm >= c.duckCm && rates.pitchDown >= c.duckRate) { duck = true; next.duckArmed = false; }
+  else if (!next.duckArmed && fwdCm <= c.duckCm / 2) next.duckArmed = true;
+  return { state: next, valid: true, angles, pose, rates, slip, duck };
 }
 
 /**

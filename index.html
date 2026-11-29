@@ -108,6 +108,22 @@ button.guardOn{background:#4f809c;border-color:#b8e6ff}
 @keyframes gUpDown{0%,100%{transform:translateY(0)}25%{transform:translateY(-45px)}75%{transform:translateY(45px)}}
 @keyframes gSide{0%,100%{transform:translateX(0)}25%{transform:translateX(-60px)}75%{transform:translateX(60px)}}
 #enemyCue{position:fixed;z-index:9;width:clamp(70px,13vmin,120px);height:clamp(70px,13vmin,120px);transform:translate(-50%,-50%);border-radius:50%;border:3px solid #ff7b6b;box-shadow:0 0 24px rgba(255,100,80,.7);pointer-events:none;animation:ringPulse .7s ease-in-out infinite}
+#tutCall[hidden],#tutHold[hidden]{display:none}
+#tutCall{position:fixed;z-index:10;transform:translate(-50%,-50%);pointer-events:none;text-align:center;white-space:nowrap}
+#tutCall .callBox{position:relative;display:inline-flex;align-items:center;justify-content:center;width:clamp(62px,12vmin,96px);height:clamp(62px,12vmin,96px)}
+#tutCall .callRing{position:absolute;inset:0;border-radius:50%;border:4px solid #ffd36b;box-shadow:0 0 18px rgba(255,200,80,.8)}
+#tutCall .callCore{position:absolute;inset:28%;border-radius:50%;border:3px solid rgba(255,255,255,.9)}
+#tutCall b{position:relative;font-size:clamp(22px,5vmin,34px);color:#fff;text-shadow:0 2px 6px #000}
+#tutCall span{display:block;margin-top:2px;font-size:clamp(13px,3.2vmin,17px);font-weight:800;color:#ffe7a8;text-shadow:0 1px 4px #000}
+#tutCall.now .callRing{border-color:#7dff9a;box-shadow:0 0 26px rgba(120,255,150,.95)}
+#tutCall.now span{color:#b8ffc6}
+#tutHold{position:fixed;z-index:11;left:50%;top:58%;transform:translate(-50%,-50%);pointer-events:none;text-align:center;padding:10px 18px;border-radius:12px;background:rgba(6,10,16,.72);border:2px solid #7dff9a;color:#fff;box-shadow:0 0 30px rgba(0,0,0,.6)}
+#tutHold .holdTag{font-size:12px;letter-spacing:.2em;color:#7dff9a;font-weight:800}
+#tutHold .holdMain{font-size:clamp(20px,5.4vmin,30px);font-weight:900;margin:2px 0}
+#tutHold .holdSub{font-size:clamp(12px,3vmin,15px);color:#d8e2ee}
+#tutHold .holdArrow{display:inline-block;font-size:clamp(28px,7vmin,44px);color:#7dff9a;animation:holdNudge .6s ease-in-out infinite}
+@keyframes holdNudge{0%,100%{transform:translate(0,0)}50%{transform:translate(var(--nx,0),var(--ny,0))}}
+body.tutFreeze #c3d,body.tutFreeze canvas{filter:saturate(.35) brightness(.75)}
 #enemyCue span{position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:6px;white-space:nowrap;font-size:12px;font-weight:700;color:#ffd0c8;text-shadow:0 1px 3px #000}
 body.tut #hud,body.tut #hint,body.tut #modeText,body.tut #testToggle{display:none!important}
 #skipTutBtn,#gyroMenuBtn{background:transparent!important;color:#c9d1dd!important;border:1px solid rgba(255,255,255,.25)!important;min-height:38px!important;font-weight:500}
@@ -200,6 +216,8 @@ html.rot #card button{margin-top:8px}
 <div id="coach" hidden><div class="coachTop"><span id="coachStep"></span><b id="coachTitle"></b><span id="coachDots"></span><span class="coachBtns"><button type="button" id="coachSkip">跳過這課</button><button type="button" id="coachExit" aria-label="離開教學">✕</button></span></div><div id="coachText"></div><div id="coachFeedback"></div></div>
 <div id="tutRings"></div>
 <div id="enemyCue" hidden><span></span></div>
+<div id="tutCall" hidden><div class="callBox"><i class="callRing"></i><i class="callCore"></i><b id="tutCallIcon"></b></div><span id="tutCallText"></span></div>
+<div id="tutHold" hidden><div class="holdTag">暫停．照著做</div><div class="holdMain" id="tutHoldMain"></div><div class="holdArrow" id="tutHoldArrow"></div><div class="holdSub" id="tutHoldSub"></div></div>
 <div id="testPanel" hidden>
   <div class="testTitle">RENDER PIPELINE</div>
   <div class="testRow">
@@ -248,7 +266,7 @@ html.rot #card button{margin-top:8px}
     <p id="stageHelp"></p>
     <p>把對手生命打到 0 即 K.O. 獲勝；75 秒到時比生命值。</p>
     <p id="diffHelp"></p>
-    <p id="footerNote">原型畫面與數值皆為簡化版本。沒有模擬真實人體肌肉或完整剛體物理。</p>
+    <p id="footerNote">版本 v15（教學指引）。原型畫面與數值皆為簡化版本。沒有模擬真實人體肌肉或完整剛體物理。</p>
   </div>
 </div>
 <div id="webglError"></div>
@@ -1089,7 +1107,7 @@ async function boot(systems){
       }
       const hip=enemy.root.worldToLocal((leg.side<0?enemy.leftThighBone:enemy.rightThighBone).getWorldPosition(new THREE.Vector3()));
       const knee=solveElbowPose(hip,ankle,leg.side,EB.thigh,EB.shank,1,.12,0); // v13 S1：腿長照人體比例；膝蓋朝前略外
-      leg.knee.position.copy(knee);
+      leg.knee.position.copy(knee);leg.hipPose=hip.clone();leg.anklePose=ankle.clone();leg.kneePose=knee.clone();
       if(leg.side<0){
         setRigBoneSegment(enemy.leftThighBone,hip,knee,new THREE.Vector3(0,-1,0));
         setRigBoneSegment(enemy.leftShinBone,knee,ankle,new THREE.Vector3(0,-1,0));
@@ -1929,11 +1947,12 @@ async function boot(systems){
       enemy.lastTypes=[type,(enemy.lastTypes||[])[0]];
       enemy.attackType=type;enemy.attackSide=Math.random()<.5?1:-1;
     }
+    if(window.__forceAttack){enemy.attackType=window.__forceAttack.type;enemy.attackSide=window.__forceAttack.side;}
     if(!(enemy.comboLeft>0))enemy.comboLeft=Math.floor(Math.random()*DIFF.comboMax);else enemy.comboLeft--;
     enemy.feinting=Math.random()<DIFF.feint;
     applyFatigueEffort(enemy,enemy.attackType==='body'?4.2:enemy.attackType==='hook'?5.2:3.2);
-    enemy.state='windup';enemy.stateTimer=DIFF.windup[enemy.attackType]+(Math.random()<DIFF.delayP?Math.random()*DIFF.delay:0);enemy.attackResolved=false;
-    {const L=currentLesson();if(L&&L.ai){enemy.attackType=L.ai.types[Math.floor(Math.random()*L.ai.types.length)];enemy.comboLeft=0;enemy.feinting=false;enemy.stateTimer=DIFFICULTY.easy.windup[enemy.attackType]*L.ai.mul;}}enemy.reactionKind='none';enemy.activeResolveAt=0;
+    enemy.state='windup';enemy.evadeSeen=null;enemy.guideFired=false;enemy.stateTimer=DIFF.windup[enemy.attackType]+(Math.random()<DIFF.delayP?Math.random()*DIFF.delay:0);enemy.attackResolved=false;
+    {const L=currentLesson();if(L&&L.ai){enemy.attackType=L.ai.types[Math.floor(Math.random()*L.ai.types.length)];enemy.comboLeft=0;enemy.feinting=false;enemy.stateTimer=DIFFICULTY.easy.windup[enemy.attackType]*L.ai.mul;}}enemy.windupTotal=enemy.stateTimer;enemy.reactionKind='none';enemy.activeResolveAt=0;
   }
   function dodgeActive(){
     const a=player.action;
@@ -2029,6 +2048,15 @@ async function boot(systems){
     queuePlayerCollisionContact({attackId,attackerId:'enemy',targetId:'player',type:'PARRIED',contactTime,details:{zone:'guard',staminaCost:9,outcomeId:attackId+':PARRIED:PLAYER',contactId}},()=>{});
     player.parryPoseUntil=gameTime+.18;player.parryWindow=null;player.parryUntil=0;
   }
+  function resolvePlayerEvade(attackId,contactTime,position,zone,kind){
+    enemy.attackResolved=true;enemy.slowUntil=gameTime+DIFF.slow;enemy.comboLeft=0;
+    inputDebug.evades=(inputDebug.evades||0)+1;logEvt('evaded',{enemy:enemy.attackType,dodge:kind||null});
+    tutOnEvade();
+    queuePlayerCollisionContact({attackId,attackerId:'enemy',targetId:'player',type:'EVADED',contactTime,details:{zone},position,attackType:enemy.attackType,strength:.38},outcome=>{
+      say('閃身成功：反擊！',.65);
+      emitPresentationEvent('EVADED',{source:'player',target:'enemy',zone,strength:.38,position,attackType:enemy.attackType,attackId:outcome.attackId,outcomeId:outcome.outcomeId});
+    });
+  }
   function resolveEnemyAttack(stepSeconds=1/60){
     if(enemy.attackResolved)return;
     const attackId=enemy.attackId||('E-'+enemy.attackIndex);
@@ -2041,9 +2069,12 @@ async function boot(systems){
       });
       return;
     }
-    const bodyImpact=findPlayerBodyImpact();
-    const physicalIntercept=findPlayerArmIntercept();
     const dodge=dodgeOutcome();
+    // v15：閃對方向（或下潛）時頭已經離開拳路：先算閃過，手臂不再先把拳「擋下來」。
+    // v12～v14 手臂攔截排在前面，按著拇指閃身＝護架還在 → 永遠算成手臂擋，閃身課過不了。
+    if(dodge.evaded&&enemy.state==='active')enemy.evadeSeen=player.action.type;
+    const bodyImpact=findPlayerBodyImpact();
+    const physicalIntercept=dodge.evaded?null:findPlayerArmIntercept();
     const baseDamage=(enemy.attackType==='hook'?13:enemy.attackType==='body'?11:9)*DIFF.dmg;
     const faceDamage=Math.round(baseDamage*1.48*fatiguePerformance(enemy).armPowerMultiplier);
     const armWins=physicalIntercept&&(!bodyImpact||physicalIntercept.contactFraction<=bodyImpact.contactFraction);
@@ -2071,7 +2102,7 @@ async function boot(systems){
         applyImpactState('player',{outcomeId:outcome.outcomeId,zone:'body',direction:new THREE.Vector3(enemy.attackSide*.55,0,1),impactScore:.24});
         player.damageReactionUntil=gameTime+.12;player.damageReactionSide=enemy.attackSide;
         emitPresentationEvent('BLOCKED',{source:'player',target:'enemy',zone:'guard',strength:.38,position,attackType:enemy.attackType,attackId:outcome.attackId,outcomeId:outcome.outcomeId});
-        say('手臂攔截來拳',.65);logEvt('arm_block',{enemy:enemy.attackType});
+        say('手臂攔截來拳',.65);logEvt('arm_block',{enemy:enemy.attackType,held:!!player.guard});
       });
       return;
     }
@@ -2086,7 +2117,7 @@ async function boot(systems){
         applyImpactState('player',{outcomeId:outcome.outcomeId,zone:'body',direction:new THREE.Vector3(enemy.attackSide*.55,0,1),impactScore:chipDamage/22});
         player.damageReactionUntil=gameTime+.24;player.damageReactionSide=enemy.attackSide;
         player.shake=.12;player.damageFlash=.08;
-        say('手臂防線被壓開，承受衝擊　-'+chipDamage,.8);logEvt('arm_block',{enemy:enemy.attackType,broken:true});
+        say('手臂防線被壓開，承受衝擊　-'+chipDamage,.8);logEvt('arm_block',{enemy:enemy.attackType,broken:true,held:!!player.guard});
         emitPresentationEvent('BLOCKED',{source:'player',target:'enemy',zone:'guard',strength:.34,position,attackType:enemy.attackType,attackId:outcome.attackId,outcomeId:outcome.outcomeId});
         if(player.hp<=0){
           emitPresentationEvent('KNOCKOUT',{source:'enemy',target:'player',zone:'guard',strength:1,position,attackType:enemy.attackType,attackId:outcome.attackId,outcomeId:outcome.outcomeId});
@@ -2097,6 +2128,8 @@ async function boot(systems){
     }
     if(!bodyImpact){
       if(enemy.state==='active')return;
+      // v15：下潛／閃身讓拳整個從頭上或旁邊過去（沒碰到身體）＝閃過，不是「沒打到」
+      if(enemy.evadeSeen){const kind=enemy.evadeSeen;enemy.evadeSeen=null;const h=enemy.attackSide>0?enemy.rightHand:enemy.leftHand;const wp=h.getWorldPosition(new THREE.Vector3());resolvePlayerEvade(attackId,gameTime,{x:wp.x,y:wp.y,z:wp.z},'head',kind);return;}
       enemy.attackResolved=true;
       queuePlayerCollisionContact({attackId,attackerId:'enemy',targetId:'player',type:'WHIFF',contactTime:gameTime,details:{zone:'world'},attackType:enemy.attackType,strength:.18},outcome=>{
         say('對手拳路未碰到身體',.65);
@@ -2107,12 +2140,8 @@ async function boot(systems){
     const contactTime=gameTime-stepSeconds+bodyImpact.contactFraction*stepSeconds;
     const position=bodyImpact.position;
     if(dodge.evaded){
-      enemy.attackResolved=true;enemy.slowUntil=gameTime+DIFF.slow;enemy.comboLeft=0;
-      inputDebug.evades=(inputDebug.evades||0)+1;logEvt('evaded',{enemy:enemy.attackType,dodge:player.action&&player.action.type});
-      queuePlayerCollisionContact({attackId,attackerId:'enemy',targetId:'player',type:'EVADED',contactTime,details:{zone:bodyImpact.zone.toLowerCase()},position,attackType:enemy.attackType,strength:.38},outcome=>{
-        say('閃身成功：反擊！',.65);
-        emitPresentationEvent('EVADED',{source:'player',target:'enemy',zone:bodyImpact.zone.toLowerCase(),strength:.38,position,attackType:enemy.attackType,attackId:outcome.attackId,outcomeId:outcome.outcomeId});
-      });
+      enemy.evadeSeen=null;
+      resolvePlayerEvade(attackId,contactTime,position,bodyImpact.zone.toLowerCase(),player.action&&player.action.type);
       return;
     }
     const zoneFactor=bodyImpact.zone==='HEAD'?1.48:bodyImpact.zone==='TORSO'?.92:1.0;
@@ -2232,11 +2261,18 @@ async function boot(systems){
     if(!gameStarted||gameEnded||testPaused)return;
     // 打擊停頓：命中瞬間凍結數十毫秒，讓打擊有重量
     if(performance.now()<hitStopUntil)return;
+    // v15 新手教學：照動作遊戲做法，在該閃的那一刻停格等你做（前幾次），之後改慢動作提示
+    tutGuideStep();
+    if(tutHold)return;
+    dt*=tutTimeScale();
     gameTime+=dt;
     while(pendingFlicks.length){
       const f=pendingFlicks.shift();
       // 輸入緩衝：手還在收拳時先記住，能動的第一刻就出
-      if(TUNING_INPUT.BUFFER_MS>0&&!canStartHandAction(player.handActions,f.hand,{bodyLocked:!!player.action})){f.expire=performance.now()+TUNING_INPUT.BUFFER_MS;bufferedFlicks.push(f);}
+      if(TUNING_INPUT.BUFFER_MS>0&&!canStartHandAction(player.handActions,f.hand,{bodyLocked:!!player.action})){
+        // v15：閃身／下潛中甩出的拳記到閃完那一刻（閃過反擊），不再過 0.15 秒就丟掉
+        const a=player.action,dodgeLeft=a&&['slip','duck'].includes(a.type)?Math.max(0,(a.start+a.duration-gameTime)*1000/tutTimeScale()):0;
+        f.expire=performance.now()+TUNING_INPUT.BUFFER_MS+dodgeLeft;bufferedFlicks.push(f);}
       else startAttack(f.info,f.hand,simTick);
     }
     for(let i=bufferedFlicks.length-1;i>=0;i--){
@@ -3104,7 +3140,7 @@ async function boot(systems){
   const LESSONS=[
     {id:'guard',title:'護架',unlock:['guard'],text:'兩根拇指按住螢幕左右兩邊＝舉起雙拳。對手會慢慢出拳，按住不要動，擋下 3 拳。',
       rings:[{x:.17,y:.72,g:'hold',label:'按住'},{x:.83,y:.72,g:'hold',label:'按住'}],ai:{types:['jab'],mul:1.8},cue:'他要出拳了，按住別動',
-      goal:()=>ev('player_block')+ev('parry'),need:3,sliders:SL_TOUCH.concat([['PARRY_MS','招架時間窗（拳到前多久內按下）',50,300,10,'ms'],['PARRY_COOLDOWN','招架冷卻（防連點）',0,1,.05,'秒']]),fail:'hit_taken',failText:'拇指動了就不算護架，按住別動'},
+      goal:()=>ev('player_block')+ev('parry')+ev('arm_block',e=>e.held),need:3,sliders:SL_TOUCH.concat([['PARRY_MS','招架時間窗（拳到前多久內按下）',50,300,10,'ms'],['PARRY_COOLDOWN','招架冷卻（防連點）',0,1,.05,'秒']]),fail:'hit_taken',failText:'拇指動了就不算護架，按住別動'},
     {id:'jab',title:'直拳',unlock:['jab'],text:'右拇指往上（朝對手）快速一甩，然後放開。放開那一下才出拳。打 3 拳。',
       rings:[{x:.83,y:.74,g:'up',fast:1,label:'快甩＋放開'}],goal:()=>ev('punch',e=>e.kind==='jab'),need:3,sliders:SL_PUNCH,
       fail:'release_no_punch',failText:'太慢了：要「快甩」再放開'},
@@ -3123,15 +3159,15 @@ async function boot(systems){
       rings:[{x:.83,y:.66,g:'updown',label:'慢慢拖'}],goal:()=>(tut.high?1:0)+(tut.low?1:0),need:2,
       sliders:[['GUARD_RANGE','移動範圍',.05,.4,.01,''],['HAND_DEAD','死區',0,.3,.01,''],['GUARD_MINCUT','穩定度（低＝穩）',.2,5,.1,'Hz'],['GUARD_BETA','快速跟手',0,20,.5,'']]},
     {id:'slip',title:'閃身',unlock:['slip'],text:'看光圈標出的手：拇指先停住，再兩指一起快速往「另一邊」滑（不放開），身體就會側閃。閃掉 3 拳。',
-      rings:[{x:.17,y:.70,g:'side',fast:1,label:'站定→快滑'},{x:.83,y:.70,g:'side',fast:1,label:'站定→快滑'}],ai:{types:['jab'],mul:1.6},cue:'他出這隻手 → 往另一邊閃',
+      rings:[{x:.17,y:.70,g:'side',fast:1,label:'站定→快滑'},{x:.83,y:.70,g:'side',fast:1,label:'站定→快滑'}],ai:{types:['jab'],mul:1.6},cue:'他出這隻手 → 往另一邊閃',guide:{freezeReps:2},
       goal:()=>ev('evaded',e=>e.dodge==='slip'),need:3,sliders:SL_SLIP.concat(TUNING_INPUT.GYRO_ON?SL_GYRO:[]),gyroSliders:SL_GYRO,toggles:[['GYRO_ON','陀螺儀頭部（實驗）'],['GYRO_INVERT','陀螺儀左右反向'],['GYRO_PITCH_INVERT','陀螺儀前後反向']],
       fail:'hit_taken',failText:'被打到了：先停住，再往他出拳手的另一邊滑'},
     {id:'duck',title:'下潛',unlock:['duck'],text:'對手出勾拳時：拇指先停住，再兩指一起快速往下滑（不放開）＝蹲低躲過。閃掉 2 拳。',
-      rings:[{x:.17,y:.62,g:'down',fast:1,label:'站定→快滑'},{x:.83,y:.62,g:'down',fast:1,label:'站定→快滑'}],ai:{types:['hook'],mul:1.5},cue:'勾拳來了 → 往下潛',
+      rings:[{x:.17,y:.62,g:'down',fast:1,label:'站定→快滑'},{x:.83,y:.62,g:'down',fast:1,label:'站定→快滑'}],ai:{types:['hook'],mul:1.5},cue:'勾拳來了 → 往下潛',guide:{freezeReps:1},
       goal:()=>ev('evaded',e=>e.dodge==='duck'),need:2,sliders:[['DUCK_MIN','下潛最低距離',3,20,.5,'mm'],['FAST_WINDOW_MS','快滑時間窗',80,300,10,'ms'],['SETTLE_MS','站定時間',0,400,10,'ms']],
       fail:'hit_taken',failText:'被打到了：先停住，再兩指一起往下快滑'},
     {id:'counter',title:'閃過反擊',unlock:['counter'],text:'閃掉後對手會變慢，馬上出拳打回去。這是這個遊戲最核心的一招。成功 2 次。',
-      rings:[{x:.17,y:.70,g:'side',fast:1,label:'先閃'},{x:.83,y:.74,g:'up',fast:1,label:'再出拳'}],ai:{types:['jab','hook'],mul:1.3},cue:'閃掉他，然後馬上打',
+      rings:[{x:.17,y:.70,g:'side',fast:1,label:'先閃'},{x:.83,y:.74,g:'up',fast:1,label:'再出拳'}],ai:{types:['jab','hook'],mul:1.3},cue:'閃掉他，然後馬上打',guide:{freezeReps:1,counter:true},
       goal:()=>counterPunches(),need:2,sliders:SL_PUNCH},
     {id:'step',title:'墊步',unlock:['step'],text:'兩指放在螢幕最外側，一起快速往上推（不放開）＝往前墊一步，快速拉近距離。做 3 次。',
       rings:[{x:.07,y:.72,g:'up',fast:1,label:'外側快推'},{x:.93,y:.72,g:'up',fast:1,label:'外側快推'}],goal:()=>ev('step'),need:3,
@@ -3148,6 +3184,86 @@ async function boot(systems){
   let unlockedSkills=new Set(ALL_SKILLS);
   function can(skill){return unlockedSkills.has(skill);}
   function currentLesson(){return LAB.on?LAB_ITEMS[LAB.item]:null;}
+  // ===== v15 教學指引（參考動作遊戲教學：頭上警示＋縮圈抓時機 → 停格照做 → 慢動作 → 正常速度）=====
+  // 停格時機：對手拳還要約 0.2～0.3 秒才到（閃身有效時間的中間），這時開始閃剛好閃過。
+  const TUT_LEAD={slip:.12,duck:.20},TUT_SLOW_PRE=.22;
+  let tutHold=null,tutSlowUntil=0,tutCounterUntil=0;
+  function tutTimeScale(){return LAB.on&&gameTime<tutSlowUntil?.3:1;}
+  function tutNeed(){
+    const L=currentLesson();if(!L||!L.guide)return null;
+    if(L.id==='duck')return 'duck';
+    if(L.id==='counter')return enemy.attackType==='hook'?'duck':'slip';
+    return 'slip';
+  }
+  function tutSlipDir(){return -Math.sign(enemy.attackSide||1);}// 螢幕上往「出拳手的另一邊」滑
+  function tutGuideStep(){
+    const L=currentLesson();
+    if(!L||!L.guide){if(tutHold)releaseTutHold();return;}
+    if(tutHold){
+      const a=player.action;
+      if(a&&(a.type==='slip'||a.type==='duck')){logEvt('tut_hold_done',{need:tutHold.need,did:a.type,ok:a.type===tutHold.need&&(a.type!=='slip'||Math.sign(a.side)===tutHold.dir)});releaseTutHold();tutSlowUntil=gameTime+.35;}
+      else renderTutHold();
+      return;
+    }
+    if(enemy.state!=='windup'||enemy.feinting||enemy.guideFired)return;
+    const need=tutNeed();if(!need)return;
+    const reps=Math.floor(Number(L.goal())||0),freeze=reps<L.guide.freezeReps;
+    // 慢動作那幾次：提早一點開始變慢，讓你看得到外圈縮到內圈
+    if(enemy.stateTimer>TUT_LEAD[need]+(freeze?0:TUT_SLOW_PRE))return;
+    enemy.guideFired=true;
+    if(player.action&&(player.action.type==='slip'||player.action.type==='duck'))return;
+    if(freeze){
+      tutHold={need,dir:tutSlipDir(),at:performance.now()};
+      document.body.classList.add('tutFreeze');logEvt('tut_hold',{need,dir:tutHold.dir});renderTutHold();
+    }else{tutSlowUntil=gameTime+TUT_SLOW_PRE+.45;logEvt('tut_slow',{need});}
+  }
+  function releaseTutHold(){tutHold=null;document.body.classList.remove('tutFreeze');const h=document.getElementById('tutHold');if(h)h.hidden=true;}
+  function renderTutHold(){
+    const h=document.getElementById('tutHold');if(!h||!tutHold)return;
+    const ready=thumbs.size>=2,gy=TUNING_INPUT.GYRO_ON&&isCalibrated(gyroState);
+    const side=tutHold.dir>0?'右':'左',arrow=document.getElementById('tutHoldArrow');
+    let main,sub,ar,nx='0px',ny='0px';
+    if(tutHold.need==='slip'){
+      main=ready?'現在！兩指一起往'+side+'快滑':'兩根拇指按住螢幕，停一下';
+      sub=ready?'不要放開。往出拳那隻手的另一邊閃'+(gy?'（或手機往'+side+'歪）':''):'按住後再往'+side+'快滑'+(gy?'；或直接把手機往'+side+'歪':'');
+      ar=ready?(tutHold.dir>0?'⇨':'⇦'):'✋ ✋';nx=ready?(tutHold.dir>0?'14px':'-14px'):'0px';
+    }else{
+      main=ready?'現在！兩指一起往下快滑':'兩根拇指按住螢幕，停一下';
+      sub=ready?'不要放開。蹲低讓勾拳從頭上過去'+(gy?'（或手機往前倒）':''):'按住後再往下快滑'+(gy?'；或直接把手機往前倒':'');
+      ar=ready?'⇩':'✋ ✋';ny=ready?'12px':'0px';
+    }
+    document.getElementById('tutHoldMain').textContent=main;document.getElementById('tutHoldSub').textContent=sub;
+    arrow.textContent=ar;arrow.style.setProperty('--nx',nx);arrow.style.setProperty('--ny',ny);h.hidden=false;
+  }
+  function tutOnEvade(){
+    const L=currentLesson();if(!L||!L.guide||!L.guide.counter)return;
+    tutSlowUntil=gameTime+.9;tutCounterUntil=gameTime+1.2;logEvt('tut_slow',{need:'counter'});
+  }
+  // 對手頭上的警示：圖示＝該做什麼；外圈縮到內圈＝該動的那一刻
+  function updateTutCall(){
+    const el=document.getElementById('tutCall');if(!el)return;
+    const L=currentLesson();
+    if(!L||!L.ai||!gameStarted||gameEnded){el.hidden=true;return;}
+    let icon='',text='',k=1,now=false;
+    if(L.guide&&L.guide.counter&&gameTime<tutCounterUntil){icon='👊';text='出拳！';now=true;k=0;}
+    else if(enemy.state==='windup'||enemy.state==='active'){
+      const need=tutNeed(),lead=need?TUT_LEAD[need]:0,total=Math.max(.2,(enemy.windupTotal||1)-lead);
+      k=enemy.state==='active'?0:clamp((enemy.stateTimer-lead)/total,0,1);now=k<=0.02;
+      if(L.id==='guard'){icon='✋';text='按住別動';}
+      else if(need==='duck'){icon='⇩';text=now?'現在！往下':'準備下潛';}
+      else {const sd=tutSlipDir();icon=sd>0?'⇨':'⇦';text=now?'現在！往'+(sd>0?'右':'左'):'準備往'+(sd>0?'右':'左')+'閃';}
+    }else{el.hidden=true;return;}
+    // 放在對手頭旁邊（教學卡蓋住頭頂上方）：閃身放在要閃的那一邊，其他放右邊
+    const head=enemy.head||enemy.root;const v=head.getWorldPosition(new THREE.Vector3());v.project(camera);
+    if(v.z>=1){el.hidden=true;return;}
+    const side=(L.id==='guard'||tutNeed()==='duck'||(L.guide&&L.guide.counter&&gameTime<tutCounterUntil))?1:tutSlipDir();
+    const off=Math.min(innerWidth,innerHeight)*.24*side;
+    el.style.left=clamp((v.x+1)/2*innerWidth+off,60,innerWidth-60)+'px';el.style.top=clamp((1-v.y)/2*innerHeight,innerHeight*.32,innerHeight*.7)+'px';
+    el.querySelector('.callRing').style.transform='scale('+(1+k*1.4).toFixed(3)+')';
+    el.querySelector('.callRing').style.opacity=(0.55+0.45*(1-k)).toFixed(2);
+    document.getElementById('tutCallIcon').textContent=icon;document.getElementById('tutCallText').textContent=text;
+    el.classList.toggle('now',now);el.hidden=false;
+  }
   function lessonAttacks(){const L=currentLesson();return !!(L&&(L.ai||L.spar));}
   function tutorialDone(){if(/[?&]runtime-simulation=1/.test(location.search))return true;try{return localStorage.getItem('fight.tutorial.done')==='1';}catch(e){return false;}}
   // ---- 陀螺儀頭部（v12，實驗，預設關）：手機＝頭（手機 VR／magic window）。先校正，再玩；隨時可重新置中 ----
@@ -3174,14 +3290,16 @@ async function boot(systems){
       if(player.action&&player.action.type==='slip'){
         player.slipReadyAt=gameTime+player.action.duration+TUNING_INPUT.GYRO_COOLDOWN;
         inputDebug.gyroSlips=(inputDebug.gyroSlips||0)+1;logEvt('slip',{src:'gyro',dir:r.slip,cm:Math.round(r.pose.lateral*100)});
-        for(const t of thumbs.values()){t.noPunch=true;resetThumbOrigin(t,performance.now());}
+        // v15：陀螺儀閃身不是拇指做的，不封鎖拇指出拳（v12～v14 會把按著的拇指設成不出拳＝「手不能控制」）
+        for(const t of thumbs.values())resetThumbOrigin(t,performance.now());
       }
     }else if(r.duck&&free&&can('duck')&&gameTime>=(player.slipReadyAt||0)){
       startDodge({dx:0,dy:-1});
       if(player.action&&player.action.type==='duck'){
         player.slipReadyAt=gameTime+player.action.duration+TUNING_INPUT.GYRO_COOLDOWN;
         inputDebug.gyroDucks=(inputDebug.gyroDucks||0)+1;inputDebug.ducks=(inputDebug.ducks||0)+1;logEvt('duck',{src:'gyro',cm:Math.round(r.pose.drop*100)});
-        for(const t of thumbs.values()){t.noPunch=true;resetThumbOrigin(t,performance.now());}
+        // v15：陀螺儀閃身不是拇指做的，不封鎖拇指出拳（v12～v14 會把按著的拇指設成不出拳＝「手不能控制」）
+        for(const t of thumbs.values())resetThumbOrigin(t,performance.now());
       }
     }
   }
@@ -3315,6 +3433,7 @@ async function boot(systems){
     for(const key in inputDebug)if(typeof inputDebug[key]==='number')inputDebug[key]=0;
     tut.start=PLAY_LOG.length;tut.twoHold=0;tut.walk=0;tut.last={x:player.x,z:player.z};tut.high=false;tut.low=false;tut.innerBoth=false;tut.done=false;tut.lastCount=0;tut.advanceAt=0;tut.lastFail=0;
     enemy.cooldown=Math.max(enemy.cooldown,1.2);
+    releaseTutHold();tutSlowUntil=0;tutCounterUntil=0;
     logEvt('tutorial_step',{step:k});
     renderCoach(L,true);renderRings(L);if(!labPanel.hidden)renderLab();
     coachSay('','');
@@ -3325,6 +3444,7 @@ async function boot(systems){
     selectLabItem(fromLesson||LAB_ORDER[0]);
   }
   function exitTutorial(completed){
+    releaseTutHold();tutSlowUntil=0;tutCounterUntil=0;const tc=document.getElementById('tutCall');if(tc)tc.hidden=true;
     LAB.on=false;document.body.classList.remove('tut');coach.hidden=true;labToggle.hidden=true;setLabPanelVisible(false);tutRings.innerHTML='';enemyCue.hidden=true;
     unlockedSkills=new Set(ALL_SKILLS);setDifficulty(tut.prevDiff||'normal');
     gameStarted=false;clearInputControls('TUTORIAL_EXIT');
@@ -3363,6 +3483,7 @@ async function boot(systems){
       const v=hand.getWorldPosition(new THREE.Vector3()).project(camera);
       if(v.z<1){enemyCue.style.left=((v.x+1)/2*100)+'%';enemyCue.style.top=((1-v.y)/2*100)+'%';enemyCue.querySelector('span').textContent=L.cue;enemyCue.hidden=false;}
     }else enemyCue.hidden=true;
+    updateTutCall();
     requestAnimationFrame(updateEnemyCue);
   }
   requestAnimationFrame(updateEnemyCue);
@@ -3584,6 +3705,16 @@ async function boot(systems){
           };
         },
         debugGyroEff:function(){return gyroEffAngle();},
+        // v15 S2：強制對手出某一拳；量出拳手肘角、兩膝角、拳套與玩家頭的位置（對手本地座標）
+        debugForceAttack:function(type,side){window.__forceAttack=type?{type,side:side||1}:null;},
+        debugPunchPose:function(){
+          const ang=(a,o,b)=>{const u=a.clone().sub(o).normalize(),v=b.clone().sub(o).normalize();return +(Math.acos(clamp(u.dot(v),-1,1))*180/Math.PI).toFixed(1);};
+          const R=enemy.attackSide>0;const sh=R?enemy.rightShoulder:enemy.leftShoulder,el=R?enemy.rightElbowPose:enemy.leftElbowPose,h=R?enemy.rightHandPose:enemy.leftHandPose;
+          const knees=enemy.legs.map(g=>g.kneePose?ang(g.hipPose,g.kneePose,g.anklePose):null);
+          const ph=enemy.root.worldToLocal(camera.localToWorld(getPlayerWeakpointLocalPoint('HEAD').clone()));
+          const v=x=>({x:+x.x.toFixed(3),y:+x.y.toFixed(3),z:+x.z.toFixed(3)});
+          return {state:enemy.state,timer:+enemy.stateTimer.toFixed(3),type:enemy.attackType,side:enemy.attackSide,elbow:ang(sh,el,h),knees,lead:+(enemy.reachLean||0).toFixed(3),step:+(enemy.reachStep||0).toFixed(3),hand:v(h),shoulder:v(sh),dist:+sh.distanceTo(h).toFixed(3),playerHead:v(ph),resolved:!!enemy.attackResolved,t:+gameTime.toFixed(3)};
+        },
         debugFreezeEnemy:function(v){window.__freezeEnemy=!!v;if(!v)enemy.cooldown=.3;},
         debugPose:function(){
           const f=playerPoseCollisionFrame;if(!f)return null;

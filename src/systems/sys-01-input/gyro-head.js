@@ -21,9 +21,12 @@ export const GYRO_HEAD_DEFAULTS = Object.freeze({
   leanMaxCm: 18,       // 頭部最大側移
   duckMaxCm: 25,       // 頭部最大下沉
   fwdMaxCm: 15,        // v16：頭部最大前傾（往對手方向）
-  slipCm: 9,           // 側移超過＝閃身
-  duckCm: 12,          // v16：前傾超過這個距離、而且倒得夠快＝下潛（慢慢倒＝只是前傾）
-  duckRate: 80,        // v16：下潛要的前倒速度（度／秒）
+  slipCm: 7,           // 側移超過＝閃身
+  duckCm: 10,          // v16：前傾超過這個距離、而且倒得夠快＝下潛（慢慢倒＝只是前傾）
+  duckRate: 55,        // v16：下潛要的前倒速度（度／秒）
+  driftSec: 4,         // v19：握姿自動回正的時間常數（秒）。手機拿穩、而且歪得不多時，慢慢把現在的角度當成新的中立。0＝關
+  driftZoneDeg: 9,     // v19：歪超過這個角度（＝故意閃身）不回正
+  driftRate: 20,       // v19：轉動比這個快（度／秒）＝正在做動作，不回正
   viewPct: 100,        // 畫面跟著手機轉多少（100＝地平線跟真實世界一樣水平）
   invertRoll: false,
   invertPitch: false,
@@ -171,8 +174,8 @@ const neutralHist = state => (Number.isFinite(state.lastT) ? [{ t: state.lastT, 
 
 /** 把目前姿勢記成中立（校正／重新置中）。沒有資料時回傳原狀態。 */
 export function recenterGyroHead(state) {
-  if (state.source === "orientation" && state.q) return { ...state, neutralQ: state.q, neutralG: null, slipArmed: true, duckArmed: true, hist: neutralHist(state) };
-  if (state.source === "gravity" && state.g) return { ...state, neutralG: state.g, neutralQ: null, slipArmed: true, duckArmed: true, hist: neutralHist(state) };
+  if (state.source === "orientation" && state.q) return { ...state, neutralQ: state.q, neutralG: null, slipArmed: true, duckArmed: true, hist: neutralHist(state), base: { roll: 0, pitch: 0 }, baseT: state.lastT };
+  if (state.source === "gravity" && state.g) return { ...state, neutralG: state.g, neutralQ: null, slipArmed: true, duckArmed: true, hist: neutralHist(state), base: { roll: 0, pitch: 0 }, baseT: state.lastT };
   return state;
 }
 
@@ -210,14 +213,26 @@ export function readGyroHead(state, effAngleDeg, cfg = GYRO_HEAD_DEFAULTS) {
   const c = { ...GYRO_HEAD_DEFAULTS, ...cfg };
   const v = currentRotation(state);
   if (!v) return { state, valid: false, angles: { rollRight: 0, pitchDown: 0, yaw: 0 }, pose: { lateral: 0, forward: 0, drop: 0, viewRoll: 0, viewPitch: 0 }, rates: { rollRight: 0, pitchDown: 0, turnRight: 0 }, slip: 0, duck: false };
-  const angles = gameAnglesFromRotation(v, effAngleDeg, c);
-  const pose = headPoseFromAngles(angles, c);
+  const raw = gameAnglesFromRotation(v, effAngleDeg, c);
   const next = { ...state };
   const t = Number.isFinite(state.lastT) ? state.lastT : 0;
   const hist = (state.hist || []).filter(h => h.t >= t - 300 && h.t <= t);
-  if (!hist.length || hist[hist.length - 1].t !== t) hist.push({ t, roll: angles.rollRight, pitch: angles.pitchDown, yaw: angles.yaw });
+  if (!hist.length || hist[hist.length - 1].t !== t) hist.push({ t, roll: raw.rollRight, pitch: raw.pitchDown, yaw: raw.yaw });
   next.hist = hist;
   const rates = gyroRates(hist);
+  // v19 握姿漂移補償：人玩久了手機會慢慢歪掉（不會一直維持校正時的角度）。
+  // 手機拿穩（轉得慢）而且歪得不多（還不到閃身）時，把中立慢慢拉向現在的角度；快速歪（閃身）或歪很多時不動。
+  const base = state.base ? { ...state.base } : { roll: 0, pitch: 0 };
+  const dt = Number.isFinite(state.baseT) ? clamp((t - state.baseT) / 1000, 0, 0.1) : 0;
+  if (c.driftSec > 0 && dt > 0) {
+    const k = 1 - Math.exp(-dt / c.driftSec);
+    const steady = Math.abs(rates.rollRight) < c.driftRate && Math.abs(rates.pitchDown) < c.driftRate;
+    if (steady && Math.abs(raw.rollRight - base.roll) < c.driftZoneDeg) base.roll += (raw.rollRight - base.roll) * k;
+    if (steady && Math.abs(raw.pitchDown - base.pitch) < c.driftZoneDeg) base.pitch += (raw.pitchDown - base.pitch) * k;
+  }
+  next.base = base; next.baseT = t;
+  const angles = { rollRight: raw.rollRight - base.roll, pitchDown: raw.pitchDown - base.pitch, yaw: raw.yaw };
+  const pose = headPoseFromAngles(angles, c);
   let slip = 0, duck = false;
   const latCm = pose.lateral * 100, fwdCm = pose.forward * 100;
   if (next.slipArmed && Math.abs(latCm) >= c.slipCm) { slip = Math.sign(latCm); next.slipArmed = false; }

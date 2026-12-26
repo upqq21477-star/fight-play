@@ -1,0 +1,587 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { quatFromDeviceOrientation, quatFromAxisAngle, quatMul, deviceOrientationFromQuat } from "../src/systems/sys-01-input/gyro-head.js";
+
+const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
+const MIME={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json; charset=utf-8"};
+const server=http.createServer(async(req,res)=>{
+  try{
+    const pathname=decodeURIComponent(new URL(req.url,"http://127.0.0.1").pathname);
+    const target=path.resolve(ROOT,"."+pathname);
+    if(target!==ROOT&&!target.startsWith(ROOT+path.sep)){res.writeHead(403).end("Forbidden");return;}
+    const info=await stat(target),file=info.isDirectory()?path.join(target,"index.html"):target;
+    const body=await readFile(file);
+    res.writeHead(200,{"content-type":MIME[path.extname(file)]||"application/octet-stream","cache-control":"no-store"});
+    res.end(body);
+  }catch{res.writeHead(404).end("Not found");}
+});
+await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+const url="http://127.0.0.1:"+server.address().port+"/index.html?runtime-simulation=1"+(process.env.SIM_QS||"");
+// 雙拇指單機版瀏覽器模擬：開始 → 雙指前進 → 快滑出拳到 K.O. 或時間到 → 重新開始。
+// 若 CI 無法連 jsDelivr，可設 THREE_LOCAL_DIR 指向本機 three@0.180.0 套件根目錄。
+const browser=await chromium.launch({args:["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader","--ignore-gpu-blocklist"]});
+const page=await browser.newPage({viewport:{width:844,height:390},hasTouch:true,isMobile:true});
+if(process.env.THREE_LOCAL_DIR)await page.route("https://cdn.jsdelivr.net/npm/three@0.180.0/**",r=>{const u=new URL(r.request().url());r.fulfill({path:path.join(process.env.THREE_LOCAL_DIR,u.pathname.replace("/npm/three@0.180.0","")),contentType:"application/javascript"});});
+const errors=[];page.on("pageerror",e=>errors.push(e.message));
+let failed=0;const check=(name,ok)=>{process.stdout.write((ok?"PASS  ":"FAIL  ")+name+"\n");if(!ok)failed++;};
+try{
+  await page.goto(url);await page.waitForFunction(()=>!!window.__fightRuntime,null,{timeout:20000});
+  const cdp=await page.context().newCDPSession(page);
+  const touch=(type,pts)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints:pts.map(([x,y,id])=>({x,y,id,radiusX:5,radiusY:5}))});
+  const snap=()=>page.evaluate(()=>{const s=window.__fightRuntime.snapshot();return {ehp:Number(document.getElementById("enemyHpText").textContent.split("/")[0]),pz:s.player.z,ended:s.gameEnded,guard:s.playerGuard};});
+  // v12 全螢幕：被拒絕時，開始畫面上看得到原因（不再被開始卡蓋住）
+  await page.evaluate(()=>{Element.prototype.requestFullscreen=function(){const e=new Error("Permissions check failed");e.name="TypeError";return Promise.reject(e);};});
+  await page.click("#fsBtn");await page.waitForTimeout(200);
+  const fsSeen=()=>page.evaluate(()=>{const n=document.getElementById("fsNote");if(n.hidden)return {ok:false};const r=n.getBoundingClientRect();const top=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return {ok:r.width>0&&r.height>0&&(top===n||n.contains(top)),text:n.textContent,btn:document.getElementById("fsBtn").textContent};});
+  const fs1=await fsSeen();
+  check("全螢幕被拒絕：開始畫面上看得到原因與替代做法",fs1.ok&&/拒絕/.test(fs1.text)&&/橫拿/.test(fs1.text));
+  await page.screenshot({path:process.env.FS_SHOT||"/dev/null"}).catch(()=>{});
+  await page.evaluate(()=>{Object.defineProperty(document,"fullscreenEnabled",{configurable:true,get:()=>false});});
+  await page.click("#fsBtn");await page.waitForTimeout(200);
+  const fs2=await fsSeen();
+  check("不能全螢幕：按鈕改成「無法全螢幕」並說明替代做法",fs2.ok&&/無法全螢幕/.test(fs2.btn)&&/橫拿/.test(fs2.text));
+  await page.evaluate(()=>{delete document.fullscreenEnabled;document.getElementById("fsNote").hidden=true;});
+  await page.click("#startBtn");await page.waitForTimeout(600);
+  const s0=await snap();
+  const L=[200,280,1],R=[640,280,2];
+  await touch("touchStart",[L,R]);check("雙拇指按住＝主動護架",(await snap()).guard===true);
+  await page.waitForTimeout(200);await touch("touchEnd",[]);
+  // v17：拿掉兩指同向慢拖走路；拇指滑進移動區（畫面下方中間）＝搖桿，往前推＝前進
+  await touch("touchStart",[[330,270,1]]);
+  for(let i=1;i<=6;i++){await touch("touchMove",[[330,270+i*6,1]]);await page.waitForTimeout(30);}
+  for(let i=1;i<=10;i++){await touch("touchMove",[[330,306-i*6,1]]);await page.waitForTimeout(30);}
+  await page.waitForTimeout(1200);await touch("touchEnd",[]);
+  check("滑進移動區往前推會前進",(await snap()).pz<s0.pz-.3);
+  const flick=async(hand,dx,dy)=>{const p=hand==="L"?[200,250,3]:[640,250,4];await touch("touchStart",[p]);for(let i=1;i<=4;i++){await touch("touchMove",[[p[0]+dx*i/4,p[1]+dy*i/4,p[2]]]);await page.waitForTimeout(16);}await touch("touchEnd",[]);};
+  const seq=[["L",0,-80],["R",-80,0],["L",0,80],["R",0,-80],["L",80,0],["R",0,80]];
+  for(let k=0;k<120&&!(await snap()).ended;k++){const [h,dx,dy]=seq[k%6];await flick(h,dx,dy);await page.waitForTimeout(650);}
+  process.stdout.write("INFO  input "+JSON.stringify(await page.evaluate(()=>window.__fightRuntime.snapshot().input))+"\n");
+  const end=await snap();
+  check("快滑出拳造成傷害",end.ehp<100);
+  check("回合結束（K.O. 或時間到）",end.ended===true);
+  await page.waitForTimeout(2200);await page.click("#startBtn");await page.waitForTimeout(600);
+  const again=await snap();check("可重新開始",again.ended===false&&again.ehp===100);
+  // 2026-11-28 操作 v2：放開才出拳、雙指快速左右滑＝閃身；第二階段：單指移手、墊步
+  const inp=()=>page.evaluate(()=>window.__fightRuntime.snapshot().input);
+  const drag=async(pts,dx,dy,steps,wait,release=true,hold=0)=>{await touch("touchStart",pts.map(p=>[...p]));if(hold)await page.waitForTimeout(hold);for(let i=1;i<=steps;i++){await touch("touchMove",pts.map(p=>[p[0]+dx*i/steps,p[1]+dy*i/steps,p[2]]));await page.waitForTimeout(wait);}if(release)await touch("touchEnd",[]);};
+  let before=await inp();
+  await drag([[200,260,5]],0,-30,10,60);await page.waitForTimeout(300);
+  check("單指慢拖後放開不出拳",(await inp()).punches===before.punches);
+  await page.waitForTimeout(1500);before=await inp();
+  // 走位中慌張快滑：不算閃身
+  await touch("touchStart",[[200,260,11],[640,260,12]]);
+  for(let i=1;i<=8;i++){await touch("touchMove",[[200+i*6,260-i*6,11],[640+i*6,260-i*6,12]]);await page.waitForTimeout(40);}
+  for(let i=1;i<=3;i++){await touch("touchMove",[[248+i*30,212,11],[688+i*30,212,12]]);await page.waitForTimeout(16);}
+  await touch("touchEnd",[]);await page.waitForTimeout(300);
+  check("走位中快速側滑不算閃身",(await inp()).slips===before.slips);
+  await page.waitForTimeout(800);before=await inp();
+  await drag([[200,260,6],[640,260,7]],90,0,3,16,true,300);await page.waitForTimeout(200);
+  const afterSlip=await inp();
+  check("雙指同步快速右滑＝閃身",afterSlip.slips===before.slips+1);
+  check("閃身後放開不會變成雙拳",afterSlip.punches===before.punches);
+  await page.waitForTimeout(900);before=await inp();
+  await drag([[200,200,13],[640,200,14]],0,90,3,16,true,300);await page.waitForTimeout(200);
+  check("站定後雙指快速下滑＝下潛",((await inp()).ducks||0)===(before.ducks||0)+1);
+  await page.waitForTimeout(900);
+  await drag([[200,260,15]],40,-40,8,60,false);
+  const g1=(await inp()).guardL;await touch("touchEnd",[]);
+  check("第一階段：單指慢拖也會移動該手護架",Math.abs(g1.x)>.02||Math.abs(g1.y)>.02);
+  // 不分階段：墊步直接可用
+  await page.waitForTimeout(900);before=await inp();
+  await drag([[180,280,9],[660,280,10]],0,-90,3,16);await page.waitForTimeout(200);
+  check("外側雙指快速前推＝墊步（完整內容，不分階段）",(await inp()).steps===before.steps+1);
+  // ===== v17 移動區＋拳套位置（規格草稿規則 1～11）=====
+  await page.waitForTimeout(900);
+  await page.evaluate(()=>window.__fightRuntime.debugFreezeEnemy(true));
+  const ppos=()=>page.evaluate(()=>{const s=window.__fightRuntime.snapshot();return {x:s.player.x,z:s.player.z};});
+  const pd=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+  const evts=()=>page.evaluate(()=>JSON.parse(window.__fightLab.logPayload()).events);
+  await page.evaluate(()=>window.__fightRuntime.debugPlace(2.4));await page.waitForTimeout(200);
+  {
+    const i0=await inp(),p0=await ppos();
+    // 從左下（平常握持位置旁）往中間滑進移動區、繼續往右推＝往右繞
+    await touch("touchStart",[[220,320,21]]);
+    for(let i=1;i<=8;i++){await touch("touchMove",[[220+i*10,320,21]]);await page.waitForTimeout(30);}
+    await page.waitForTimeout(500);
+    const mv=await inp(),p1=await ppos();
+    console.log("INFO  move zone enter "+JSON.stringify({movers:mv.movers,moved:+pd(p0,p1).toFixed(3),guardL:mv.guardL}));
+    check("滑進移動區就移動（不用點擊開啟），那隻手的拳套放低",mv.movers==='L'&&pd(p0,p1)>.1&&mv.guardL.y<-.05);
+    // 在區內快甩（甩出區外也一樣）再放開：停止、不出拳、回一般護架
+    for(let i=1;i<=4;i++){await touch("touchMove",[[300,320-i*22,21]]);await page.waitForTimeout(16);}
+    await touch("touchEnd",[]);await page.waitForTimeout(150);
+    const i1=await inp(),p2=await ppos();await page.waitForTimeout(300);const p3=await ppos();
+    console.log("INFO  move zone release "+JSON.stringify({punches:i1.punches-i0.punches,movers:i1.movers,guardL:i1.guardL,after:+pd(p2,p3).toFixed(3)}));
+    check("在移動區放開＝停止移動、不出拳、那隻手回一般護架",i1.punches===i0.punches&&i1.movers===''&&Math.hypot(i1.guardL.x,i1.guardL.y)<.02&&pd(p2,p3)<.01);
+  }
+  // 速度：從左側滑進移動區（起點＝滑進去那一點），往右推 dx；y＝拇指高度
+  const moveRun=async(y,dx,both=false)=>{
+    await page.evaluate(()=>window.__fightRuntime.debugPlace(3.0));await page.waitForTimeout(150);
+    const A=[230,y,31],B=[480,y,32];
+    await touch("touchStart",both?[A,B]:[A]);
+    for(let i=1;i<=3;i++){await touch("touchMove",both?[[230+i*10,y,31],[480,y,32]]:[[230+i*10,y,31]]);await page.waitForTimeout(25);}
+    await touch("touchMove",both?[[260,y,31],[480,y,32]]:[[260,y,31]]);
+    for(let i=1;i<=5;i++){await touch("touchMove",both?[[260+dx*i/5,y,31],[480+dx*i/5,y,32]]:[[260+dx*i/5,y,31]]);await page.waitForTimeout(20);}
+    await page.waitForTimeout(150);const a=await ppos();await page.waitForTimeout(700);const b=await ppos();
+    await touch("touchEnd",[]);await page.waitForTimeout(200);return +pd(a,b).toFixed(3);};
+  const slowPush=await moveRun(310,14),fullPush=await moveRun(310,60),bothPush=await moveRun(310,60,true);
+  await page.evaluate(()=>{window.__fightLab.TUNING_INPUT.MZ_SPEED_BY=1;});
+  const shallow=await moveRun(300,60),deep=await moveRun(365,60);
+  await page.evaluate(()=>{window.__fightLab.TUNING_INPUT.MZ_SPEED_BY=0;});
+  console.log("INFO  move speed "+JSON.stringify({slowPush,fullPush,bothPush,depthMode:{shallow,deep}}));
+  check("推離起點越遠走越快（預設：MZ_SPEED_BY＝0）",fullPush>slowPush*1.6&&slowPush>.05);
+  check("兩指都在移動區＝再加成",bothPush>fullPush*1.15);
+  check("切到「看深度」：拇指越低走越快",deep>shallow*1.6&&shallow>.05);
+  // 一指在移動區走、另一指照常出拳
+  {
+    await page.evaluate(()=>window.__fightRuntime.debugPlace(2.0));await page.waitForTimeout(150);
+    const i0=await inp(),p0=await ppos();
+    await touch("touchStart",[[300,250,33]]);
+    for(let i=1;i<=6;i++){await touch("touchMove",[[300,250+i*10,33]]);await page.waitForTimeout(30);}
+    for(let i=1;i<=4;i++){await touch("touchMove",[[300+i*10,310,33]]);await page.waitForTimeout(30);}
+    await touch("touchStart",[[340,310,33],[640,280,34]]);await page.waitForTimeout(200);
+    for(let i=1;i<=4;i++){await touch("touchMove",[[340,310,33],[640,280-i*22,34]]);await page.waitForTimeout(16);}
+    await touch("touchEnd",[[640,192,34]]);await page.waitForTimeout(100);
+    const mid=await inp();await page.waitForTimeout(400);const p1=await ppos();await touch("touchEnd",[]);
+    const lastPunch=(await evts()).filter(e=>e.type==='punch').pop();
+    console.log("INFO  move+punch "+JSON.stringify({punches:mid.punches-i0.punches,movers:mid.movers,moved:+pd(p0,p1).toFixed(3),lastPunch}));
+    check("一指在移動區移動，另一指照常出拳",mid.punches===i0.punches+1&&mid.movers==='L'&&lastPunch&&lastPunch.moving===true&&lastPunch.hand==='R'&&pd(p0,p1)>.1);
+  }
+  // 上勾拳：拳套先放低（中層）再往上甩；從平常握持位置放低不會掉進移動區；直接往下甩不出拳
+  await page.waitForTimeout(700);
+  for(const [x,id] of [[640,35],[200,36]]){
+    const enters0=(await inp()).moveEnters||0,pc0=(await inp()).punches;
+    await touch("touchStart",[[x,270,id]]);
+    for(let i=1;i<=10;i++){await touch("touchMove",[[x,270+i*5,id]]);await page.waitForTimeout(35);}
+    await page.waitForTimeout(250);const lay=await inp();
+    for(let i=1;i<=4;i++){await touch("touchMove",[[x,320-i*22,id]]);await page.waitForTimeout(16);}
+    await touch("touchEnd",[]);await page.waitForTimeout(150);
+    const lp=(await evts()).filter(e=>e.type==='punch').pop(),after=await inp();
+    console.log("INFO  uppercut "+JSON.stringify({x,layer:x<400?lay.layerL:lay.layerR,movers:lay.movers,enters:(after.moveEnters||0)-enters0,punch:lp}));
+    check("上勾拳（"+(x<400?"左":"右")+"手）：拳套放低再往上甩＝上勾拳，放低不會掉進移動區",(x<400?lay.layerL:lay.layerR)==='low'&&lay.movers===''&&(after.moveEnters||0)===enters0&&after.punches===pc0+1&&lp.kind==='upper'&&lp.layer==='low');
+    await page.waitForTimeout(800);
+  }
+  {const pc0=(await inp()).punches;await drag([[640,230,37]],0,80,4,16,true,250);await page.waitForTimeout(200);
+   check("直接往下快甩不出拳（v16 的「往下＝上勾拳」已拿掉）",(await inp()).punches===pc0);}
+  // 高護架：兩拇指往上＝拳套擋對手的臉，對手肩膀和手看得到（量 1.3、1.8 公尺）
+  await page.waitForTimeout(600);
+  await touch("touchStart",[[200,300,38],[640,300,39]]);
+  for(let i=1;i<=10;i++){await touch("touchMove",[[200,300-i*7,38],[640,300-i*7,39]]);await page.waitForTimeout(30);}
+  const hiLayer=await inp();const hx=[];
+  for(const d of [1.3,1.8]){await page.evaluate(d=>window.__fightRuntime.debugPlace(d),d);await page.waitForTimeout(200);hx.push(await page.evaluate(()=>window.__fightRuntime.debugExposure()));if(d===1.8)await page.screenshot({path:process.env.HIGH_SHOT||"/dev/null"}).catch(()=>{});}
+  await touch("touchEnd",[]);
+  const hAvg=k=>hx.reduce((a,e)=>a+e[k],0)/hx.length;
+  console.log("INFO  high guard "+JSON.stringify({layers:hiLayer.layerL+hiLayer.layerR,head:+hAvg('head').toFixed(2),shoulders:+hAvg('shoulders').toFixed(2),fists:+hAvg('fists').toFixed(2),chest:+hAvg('chest').toFixed(2),raw:hx}));
+  check("高護架：對手的臉擋住 ≥ 65%、肩膀露出 ≥ 60%、手露出 ≥ 50%（1.3／1.8 公尺平均）",hiLayer.layerL==='high'&&hiLayer.layerR==='high'&&hAvg('head')<=.35&&hAvg('shoulders')>=.6&&hAvg('fists')>=.5);
+  // 移動區最深：拳套放到最低（截圖）
+  await page.evaluate(()=>window.__fightRuntime.debugPlace(1.8));await page.waitForTimeout(300);
+  await touch("touchStart",[[300,250,40],[540,250,41]]);
+  for(let i=1;i<=6;i++){await touch("touchMove",[[300,250+i*10,40],[540,250+i*10,41]]);await page.waitForTimeout(30);}
+  for(let i=1;i<=5;i++){await touch("touchMove",[[300,310+i*12,40],[540,310+i*12,41]]);await page.waitForTimeout(30);}
+  await page.waitForTimeout(250);await page.screenshot({path:process.env.MOVE_SHOT||"/dev/null"}).catch(()=>{});
+  const deepIn=await inp();await touch("touchEnd",[]);
+  check("兩指都在移動區、推到底：兩手拳套都放低",deepIn.movers.length===2&&deepIn.guardL.y<-.2&&deepIn.guardR.y<-.2);
+  await page.evaluate(()=>window.__fightRuntime.debugFreezeEnemy(false));
+  // 對手 AI：難度
+  await page.evaluate(()=>{document.querySelector('#diffTabs [data-diff="hell"]').click();document.getElementById('overlay').style.display='flex';});
+  await page.click("#startBtn");await page.waitForTimeout(600);
+  check("難度分頁生效（地獄）",await page.evaluate(()=>document.getElementById('modeText').textContent.startsWith('地獄')));
+  const flickUp=async(x,id)=>{await touch("touchStart",[[x,300,id]]);await page.waitForTimeout(220);for(let i=1;i<=4;i++){await touch("touchMove",[[x,300-i*22,id]]);await page.waitForTimeout(18);}await touch("touchEnd",[]);};
+  // 新手教學：逐課解鎖
+  await page.evaluate(()=>{document.getElementById('overlay').style.display='flex';window.__fightLab.startTutorial();});
+  await page.waitForTimeout(500);
+  check("新手教學從第 1 課開始、教學卡顯示、調整面板預設關",await page.evaluate(()=>window.__fightLab.LAB.on&&window.__fightLab.LAB.item==='guard'&&!document.getElementById('coach').hidden&&document.getElementById('labPanel').hidden));
+  check("第 1 課只解鎖護架（出拳、走位、閃身還不能用）",await page.evaluate(()=>{const c=window.__fightLab.can;return c('guard')&&!c('jab')&&!c('walk')&&!c('slip');}));
+  check("第 1 課有光圈指引",await page.evaluate(()=>document.querySelectorAll('#tutRings .tutRing').length===2));
+  await flickUp(640,40);await page.waitForTimeout(400);
+  check("還沒學的拳不會打出去",await page.evaluate(()=>{const p=JSON.parse(window.__fightLab.logPayload());return p.events.some(e=>e.type==='locked_punch')&&!p.events.some(e=>e.type==='punch');}));
+  await page.evaluate(()=>window.__fightLab.selectLabItem('slip'));
+  await page.evaluate(()=>document.getElementById('labToggle').click());
+  check("齒輪打開調整面板（只顯示這一課的調控條）",await page.evaluate(()=>!document.getElementById('labPanel').hidden&&!!document.querySelector('#labSliders input[data-key="SLIP_MIN"]')&&!document.querySelector('#labSliders input[data-key="PUNCH_MIN"]')));
+  const slid=await page.evaluate(()=>{const i=document.querySelector('#labSliders input[data-key="SLIP_MIN"]');i.value="12";i.dispatchEvent(new Event('input'));return {v:window.__fightLab.TUNING_INPUT.SLIP_MIN,saved:JSON.parse(localStorage.getItem('fight.settings.v1')||'{}').SLIP_MIN};});
+  check("調控條即時生效並存成設定",slid.v===12&&slid.saved===12);
+  await page.evaluate(()=>document.getElementById('labReset').click());
+  check("恢復預設",await page.evaluate(()=>window.__fightLab.TUNING_INPUT.SLIP_MIN===6.5));// v19：預設 8 → 6.5（真人模擬評測）
+  check("閃身課已解鎖閃身、還沒有下潛",await page.evaluate(()=>{const c=window.__fightLab.can;return c('slip')&&c('walk')&&!c('duck');}));
+  let cue=false;for(let k=0;k<25&&!cue;k++){await page.waitForTimeout(200);cue=await page.evaluate(()=>!document.getElementById('enemyCue').hidden);}
+  check("閃身課：對手出拳時標出出拳的手",cue);
+  await page.evaluate(()=>document.getElementById('labMin').click());
+  check("調整面板可關閉",await page.evaluate(()=>document.getElementById('labPanel').hidden));
+  await page.evaluate(()=>window.__fightLab.selectLabItem('jab'));
+  for(let k=0;k<3;k++){await flickUp(640,41+k);await page.waitForTimeout(900);}
+  let adv=false;for(let k=0;k<15&&!adv;k++){await page.waitForTimeout(200);adv=await page.evaluate(()=>window.__fightLab.LAB.item==='hook');}
+  check("直拳課 3 拳完成後自動進到勾拳課",adv);
+  await page.screenshot({path:process.env.LAB_SHOT||"/dev/null"}).catch(()=>{});
+  // 地獄難度（教學中不會倒下、對手不出拳）：對手在架勢中會擋拳
+  await page.evaluate(()=>{window.__fightLab.selectLabItem('jab');document.querySelector('#diffTabs [data-diff="hell"]').click();});
+  for(let k=0;k<10;k++){await flickUp(k%2?640:200,50+k);await page.waitForTimeout(900);if(await page.evaluate(()=>window.__fightLab.LAB.item!=='jab'))await page.evaluate(()=>{window.__fightLab.selectLabItem('jab');document.querySelector('#diffTabs [data-diff="hell"]').click();});}
+  const ai=await page.evaluate(()=>JSON.parse(window.__fightLab.logPayload()));console.log("INFO  hell",JSON.stringify({diff:ai.difficulty,punches:ai.counters.punches,enemyBlocks:ai.counters.enemyBlocks||0}));
+  check("對手在架勢中會擋拳",(ai.counters.enemyBlocks||0)>0);
+  // v15：第 1 課按住護架、手臂擋下的拳也算（v13～v14 只算 player_block → 第 1 課永遠過不了）
+  await page.evaluate(()=>window.__fightLab.selectLabItem('guard'));await page.waitForTimeout(200);
+  await touch("touchStart",[[143,281,71],[701,281,72]]);
+  let tut1Pass=false;for(let k=0;k<120&&!tut1Pass;k++){await touch("touchMove",[[143+(k%2),281,71],[701-(k%2),281,72]]);await page.waitForTimeout(150);tut1Pass=await page.evaluate(()=>window.__fightLab.LAB.item!=="guard");}
+  await touch("touchEnd",[]);
+  check("第 1 課：按住護架擋下 3 拳就過課（手臂擋下也算）",tut1Pass);
+  // v15：閃身課照動作遊戲教學：該閃的那一刻停格＋提示方向，照做就閃過
+  await page.evaluate(()=>window.__fightLab.selectLabItem('slip'));
+  let hold=false;for(let k=0;k<200&&!hold;k++){await page.waitForTimeout(50);hold=await page.evaluate(()=>!document.getElementById('tutHold').hidden);}
+  const holdInfo=await page.evaluate(()=>{const p=JSON.parse(window.__fightLab.logPayload());const h=[...p.events].reverse().find(e=>e.type==='tut_hold');return {dir:h?h.dir:0,text:document.getElementById('tutHoldMain').textContent,frozen:document.body.classList.contains('tutFreeze')};});
+  await page.screenshot({path:process.env.TUT_HOLD_SHOT||"/dev/null"}).catch(()=>{});
+  check("閃身課：對手拳快到時停格，提示「兩根拇指按住」",hold&&holdInfo.frozen&&/按住/.test(holdInfo.text));
+  await touch("touchStart",[[200,260,73],[640,260,74]]);await page.waitForTimeout(280);
+  const holdText2=await page.evaluate(()=>document.getElementById('tutHoldMain').textContent);
+  for(let i=1;i<=4;i++){await touch("touchMove",[[200+holdInfo.dir*20*i,260,73],[640+holdInfo.dir*20*i,260,74]]);await page.waitForTimeout(20);}
+  await page.waitForTimeout(400);await touch("touchEnd",[]);
+  for(let k=0;k<40;k++){await page.waitForTimeout(100);if(await page.evaluate(()=>{const p=JSON.parse(window.__fightLab.logPayload());return p.events.slice(p.events.findLastIndex(e=>e.type==='tutorial_step')).some(e=>e.type==='evaded'||e.type==='hit_taken'||e.type==='arm_block');}))break;}
+  const slipRes=await page.evaluate(()=>{const p=JSON.parse(window.__fightLab.logPayload());const t0=p.events.findLastIndex(e=>e.type==='tutorial_step');const ev=p.events.slice(t0);return {ok:ev.some(e=>e.type==='tut_hold_done'&&e.ok),evaded:ev.filter(e=>e.type==='evaded'&&e.dodge==='slip').length,frozen:document.body.classList.contains('tutFreeze')};});
+  console.log("INFO  tutorial slip guide "+JSON.stringify({dir:holdInfo.dir,holdText2,...slipRes}));
+  check("閃身課：按住後提示往哪邊滑；照做＝停格解除、閃過（不再被自己的手臂算成格擋）",/往(左|右)快滑/.test(holdText2)&&slipRes.ok&&slipRes.evaded===1&&!slipRes.frozen);
+  await page.evaluate(()=>window.__fightLab.exitTutorial(false));
+  check("離開教學回到開始畫面、全部動作解鎖",await page.evaluate(()=>document.getElementById('overlay').style.display==='flex'&&window.__fightLab.can('duck')&&!window.__fightLab.LAB.on));
+  // v10 身體動作與穿模：開一場、對手停在架勢，量拳套外觀穿進對手與兩拳套重疊的最大值
+  await page.click("#startBtn");await page.waitForTimeout(500);
+  await page.evaluate(()=>window.__fightRuntime.debugFreezeEnemy(true));
+  const V=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+  const SD=(p,a,b)=>{const ab={x:b.x-a.x,y:b.y-a.y,z:b.z-a.z},ap={x:p.x-a.x,y:p.y-a.y,z:p.z-a.z};const L=ab.x*ab.x+ab.y*ab.y+ab.z*ab.z;const t=L>0?Math.max(0,Math.min(1,(ap.x*ab.x+ap.y*ab.y+ap.z*ab.z)/L)):0;return V(p,{x:a.x+ab.x*t,y:a.y+ab.y*t,z:a.z+ab.z*t});};
+  let pen=0,overlap=0,armFloat=0,armPen=0;
+  for(const [dist,punches] of [[1.35,[["L","jab"]]],[1.35,[["R","hook"]]],[1.35,[["L","upper"]]],[1.35,[["L","hook"],["R","hook"]]],[1.6,[["L","jab"],["R","jab"]]]]){
+    await page.evaluate(d=>window.__fightRuntime.debugPlace(d),dist);await page.waitForTimeout(250);
+    for(const [h,t] of punches)await page.evaluate(([h,t])=>window.__fightRuntime.debugPunch(h,t),[h,t]);
+    const t0=Date.now();
+    while(Date.now()-t0<1000){
+      const p=await page.evaluate(()=>window.__fightRuntime.debugPose());if(!p)continue;
+      for(const k of ["L","R"]){
+        pen=Math.max(pen,.15+p.cr.head-V(p[k],p.head),.15+p.cr.torso-SD(p[k],p.torso.s,p.torso.e)); /* v13 S1：用對手實際接觸半徑（原寫死 0.23／0.19） */
+        for(const a of p.arms)armPen=Math.max(armPen,.15+a.r-SD(p[k],a.s,a.e));
+        // 肩膀（上臂起點）不能飄到鏡頭前方超過 0.45 公尺
+        const up=p.own.find(b=>b.o===k+"_UPPER_ARM");armFloat=Math.max(armFloat,p.cam.z-up.s.z);
+      }
+      overlap=Math.max(overlap,.30-V(p.L,p.R));
+      if(process.env.CLIP_DEBUG&&(.38-V(p.L,p.head)>.04||.38-V(p.R,p.head)>.04||.30-V(p.L,p.R)>.02))console.log("DBG",dist,JSON.stringify(punches),p.t.toFixed(2),(.38-V(p.L,p.head)).toFixed(3),(.38-V(p.R,p.head)).toFixed(3),(.30-V(p.L,p.R)).toFixed(3),p.es,p.dist.toFixed(2),JSON.stringify(p.contacts));
+    }
+  }
+  console.log("INFO  clip "+JSON.stringify({headTorsoPenetration:+pen.toFixed(3),gloveOverlap:+overlap.toFixed(3),shoulderAheadOfCamera:+armFloat.toFixed(3)}));
+  check("拳套不穿進對手頭與身體（容許 4 公分）",pen<=.04);
+  check("兩隻拳套不互穿（容許 2 公分）",overlap<=.02);
+  check("肩膀固定在身體上（出拳時肩膀最多到鏡頭前 0.5 公尺）",armFloat<=.5);
+  check("拳套不壓進對手手臂與拳套（容許 4 公分，以命中判定的手臂粗細量）",armPen<=.04);
+  // v11 對手拳套：停在玩家護架表面、不穿過鏡頭
+  await page.evaluate(()=>window.__fightRuntime.debugFreezeEnemy(false));
+  let eGuard=9,eCam=9;
+  {const t0=Date.now();while(Date.now()-t0<7000){await page.evaluate(()=>window.__fightRuntime.debugPlace(1.3));const p=await page.evaluate(()=>window.__fightRuntime.debugPose());if(!p||(p.es!=="active"&&p.es!=="windup"))continue;
+    const g=p.eSide>0?p.eR:p.eL;eCam=Math.min(eCam,V(g,p.cam));eGuard=Math.min(eGuard,Math.min(V(g,p.L),V(g,p.R))-.25); /* v13 S1：對手拳套半徑 0.16 → 0.10（照真實拳套），0.10＋玩家拳套 0.15 */}}
+  console.log("INFO  enemy glove "+JSON.stringify({toPlayerGuard:+eGuard.toFixed(3),toCamera:+eCam.toFixed(3)}));
+  check("對手拳套不穿進玩家拳套（容許 4 公分）",eGuard>=-.04);
+  check("對手拳套不穿過鏡頭（拳套中心離鏡頭至少 0.3 公尺）",eCam>=.3);
+  // v12 招架：對手拳到前 0.15 秒內才按下護架＝招架；太早按住＝一般格擋（用新手教學第 1 課：慢直拳、不會倒下）
+  await page.evaluate(()=>window.__fightRuntime.finishRound());await page.waitForTimeout(2100);
+  await page.evaluate(()=>{document.getElementById('overlay').style.display='flex';window.__fightLab.startTutorial();window.__fightLab.selectLabItem('guard');});
+  await page.waitForTimeout(400);
+  const guardAt=lead=>page.evaluate(async lead=>{
+    const rt=window.__fightRuntime,pad=document.getElementById('gesturePad');let e;
+    if(window.__fightLab.LAB.item!=='guard')window.__fightLab.selectLabItem('guard');
+    for(let i=0;i<900;i++){rt.debugPlace(1.35);e=rt.debugEnemy();if(e.state==='windup'&&e.timer<=lead)break;await new Promise(r=>requestAnimationFrame(r));}
+    const mk=(id,x)=>new PointerEvent('pointerdown',{pointerId:id,clientX:x,clientY:280,bubbles:true,cancelable:true,pointerType:'touch',isPrimary:id===91});
+    pad.dispatchEvent(mk(91,200));pad.dispatchEvent(mk(92,640));return e;},lead);
+  const guardHold=ms=>page.evaluate(async ms=>{const t0=performance.now();while(performance.now()-t0<ms){window.__fightRuntime.debugPlace(1.35);await new Promise(r=>requestAnimationFrame(r));}},ms);
+  const guardUp=()=>page.evaluate(()=>{const pad=document.getElementById('gesturePad');for(const [id,x] of [[91,200],[92,640]])pad.dispatchEvent(new PointerEvent('pointerup',{pointerId:id,clientX:x,clientY:280,bubbles:true,pointerType:'touch'}));});
+  const defCount=()=>page.evaluate(()=>{const p=JSON.parse(window.__fightLab.logPayload());const c=t=>p.events.filter(e=>e.type===t).length;return {parry:c('parry'),block:c('player_block')+c('arm_block'),hit:c('hit_taken')};});
+  let c0=await defCount();
+  let timedOk=0;
+  for(let k=0;k<3;k++){await guardAt(.02);await guardHold(900);await guardUp();await page.waitForTimeout(300);const c1=await defCount();if(c1.parry>c0.parry)timedOk++;c0=c1;}
+  console.log("INFO  parry timed "+timedOk+"/3");
+  check("招架：拳到前 0.15 秒內按下護架＝PARRIED（3 次至少 2 次）",timedOk>=2);
+  let earlyBlock=0,earlyParry=0;
+  for(let k=0;k<3;k++){await guardAt(9);await guardHold(2600);await guardUp();await page.waitForTimeout(300);const c1=await defCount();if(process.env.PARRY_DEBUG)console.log("DBG early",JSON.stringify(c1),JSON.stringify(await page.evaluate(()=>JSON.parse(window.__fightLab.logPayload()).events.slice(-14).map(e=>e.type+'@'+e.t))));if(c1.block>c0.block)earlyBlock++;if(c1.parry>c0.parry)earlyParry++;c0=c1;}
+  console.log("INFO  parry early "+JSON.stringify({earlyBlock,earlyParry}));
+  check("招架：太早按住＝BLOCKED（不算招架）",earlyParry===0&&earlyBlock>=2);
+  await page.evaluate(()=>window.__fightLab.exitTutorial(false));await page.waitForTimeout(300);
+  // v12 陀螺儀頭部（手機＝頭）：先校正；沒資料 2 秒內說收不到；靜止 1 秒記住中立；側傾＝頭側移、地平線保持水平；超過門檻＝閃身一次
+  // 雲端 Chromium 沒有真的感測器：權限詢問換成「允許」，資料用合成的 deviceorientation 事件送
+  await page.evaluate(()=>{for(const C of [window.DeviceMotionEvent,window.DeviceOrientationEvent])if(C)C.requestPermission=async()=>"granted";});
+  await page.click("#gyroMenuBtn");
+  check("開始畫面打開陀螺儀＝先出校正畫面",await page.evaluate(()=>/：開/.test(document.getElementById('gyroMenuBtn').textContent)&&!document.getElementById('gyroCal').hidden));
+  await page.waitForTimeout(2150);
+  const calText=await page.evaluate(()=>({phase:document.getElementById('gyroCal').dataset.phase,text:document.getElementById('gyroCalStep').textContent}));
+  check("校正畫面：2 秒內沒有感測資料＝顯示「收不到感測資料」",calText.phase==='nodata'&&/收不到感測資料/.test(calText.text));
+  await page.screenshot({path:process.env.GYRO_NODATA_SHOT||"/dev/null"}).catch(()=>{});
+  const D=Math.PI/180,qN=quatFromDeviceOrientation(0,70,0);
+  const eff=await page.evaluate(()=>window.__fightRuntime.debugGyroEff());
+  // 在手機自己的座標系轉：roll＝繞 Z（負＝順時針＝頭往右）；pitch＝繞遊戲右方軸
+  const posed=(rollRight,pitchDown=0)=>{const a=-eff*D;let q=quatMul(qN,quatFromAxisAngle(0,0,1,-rollRight*D));q=quatMul(q,quatFromAxisAngle(Math.cos(a),Math.sin(a),0,-pitchDown*D));return deviceOrientationFromQuat(q);};
+  const sendOri=(from,to,ms,pitch=0)=>{const n=Math.max(2,Math.round(ms/16));const seq=Array.from({length:n+1},(_,i)=>posed(from+(to-from)*i/n,pitch));
+    return page.evaluate(async seq=>{for(const o of seq){window.dispatchEvent(new DeviceOrientationEvent('deviceorientation',{alpha:o.alpha,beta:o.beta,gamma:o.gamma}));await new Promise(r=>setTimeout(r,16));}},seq);};
+  await sendOri(0,0,1300);
+  check("校正：靜止 1 秒後記住中立姿勢、還不能按完成",await page.evaluate(()=>{const g=window.__fightRuntime.snapshot().gyro;return g.calibrated&&g.calPhase==='try'&&document.getElementById('gyroCalDone').disabled;}));
+  const bar0=await page.evaluate(()=>parseFloat(document.getElementById('gyroCalBar').style.left));
+  await sendOri(0,10,300);await page.waitForTimeout(150);
+  const bar1=await page.evaluate(()=>({left:parseFloat(document.getElementById('gyroCalBar').style.left),done:!document.getElementById('gyroCalDone').disabled}));
+  check("校正：手機往右歪，指示條往右動、才可以按完成",bar1.left>bar0+5&&bar1.done);
+  await sendOri(10,0,300);
+  await page.screenshot({path:process.env.GYRO_CAL_SHOT||"/dev/null"}).catch(()=>{});
+  await page.click("#gyroCalDone");await page.waitForTimeout(100);
+  await page.click("#startBtn");await page.waitForTimeout(500);
+  await page.evaluate(()=>window.__fightRuntime.debugFreezeEnemy(true));
+  await sendOri(0,0,200);
+  const cam0=await page.evaluate(()=>window.__fightRuntime.debugPose().cam);
+  await sendOri(0,8,1000);await page.waitForTimeout(100);
+  const gy1=(await page.evaluate(()=>window.__fightRuntime.snapshot())).gyro;
+  const cam1=await page.evaluate(()=>window.__fightRuntime.debugPose().cam);
+  console.log("INFO  gyro lean "+JSON.stringify({roll:+gy1.roll.toFixed(1),lateralCm:+(gy1.lateral*100).toFixed(1),viewRollDeg:+(gy1.viewRoll/D).toFixed(1),slips:gy1.slips,camShift:+V(cam0,cam1).toFixed(3)}));
+  check("手機慢慢往右歪 8°＝頭往右移（連續）、畫面同步轉 8°（地平線保持水平）、還不到閃身",gy1.lateral>.03&&gy1.slips===0&&gy1.viewRoll/D<-6.5&&gy1.viewRoll/D>-8.6&&V(cam0,cam1)>.02);// v19：握姿自動回正會吃掉一點慢慢歪的角度
+  await sendOri(8,16,120);await page.waitForTimeout(80);
+  const g2=await page.evaluate(()=>window.__fightRuntime.snapshot());
+  check("頭部側移超過門檻＝閃身一次（不用快速轉）",g2.gyro.slips===1&&g2.playerAction==="slip");
+  await sendOri(16,16,300);
+  check("一直歪著不會連續閃身",(await page.evaluate(()=>window.__fightRuntime.snapshot())).gyro.slips===1);
+  await page.waitForTimeout(700);
+  check("遊戲中有「置中」按鈕",await page.evaluate(()=>!document.getElementById('gyroRecenterBtn').hidden));
+  await page.click("#gyroRecenterBtn");await sendOri(16,16,100);
+  check("按「置中」後，現在的姿勢變成中間（頭部回正）",Math.abs((await page.evaluate(()=>window.__fightRuntime.snapshot())).gyro.lateral)<.005);
+  await sendOri(16,16,100,20);await page.waitForTimeout(60);
+  const g3=await page.evaluate(()=>window.__fightRuntime.snapshot());
+  console.log("INFO  gyro duck "+JSON.stringify({pitch:+g3.gyro.pitch.toFixed(1),dropCm:+(g3.gyro.drop*100).toFixed(1),ducks:g3.gyro.ducks,action:g3.playerAction}));
+  check("手機快速往前倒（低頭）＝頭往前、超過門檻＝下潛",g3.gyro.forward>.08&&g3.gyro.ducks===1);
+  // v15：陀螺儀閃身時按著的拇指不被鎖住（使用者真機回報「陀螺儀動作時手不能控制」）
+  await page.waitForTimeout(900);await page.click("#gyroRecenterBtn");await sendOri(16,16,100,20);await page.waitForTimeout(700);
+  const pc0=await page.evaluate(()=>JSON.parse(window.__fightLab.logPayload()).events.filter(e=>e.type==='punch').length);
+  await touch("touchStart",[[640,280,81]]);await page.waitForTimeout(250);
+  await sendOri(16,34,120,20);await page.waitForTimeout(60);
+  const gs=await page.evaluate(()=>window.__fightRuntime.snapshot());
+  for(let i=1;i<=4;i++){await touch("touchMove",[[640,280-i*22,81]]);await page.waitForTimeout(16);}
+  await touch("touchEnd",[]);await page.waitForTimeout(900);
+  const pc1=await page.evaluate(()=>{const p=JSON.parse(window.__fightLab.logPayload());return {punch:p.events.filter(e=>e.type==='punch').length,clean:p.events.filter(e=>e.type==='clean_hit'||e.type==='enemy_block'||e.type==='punch_whiff').length};});
+  console.log("INFO  gyro+thumb "+JSON.stringify({slipAction:gs.playerAction,gyroSlips:gs.gyro.slips,punchBefore:pc0,punchAfter:pc1.punch}));
+  check("陀螺儀閃身中，按著的拇指甩出去仍會出拳（閃完就出）",gs.playerAction==='slip'&&pc1.punch>pc0);
+  await sendOri(34,34,100,20);await page.click("#gyroRecenterBtn");
+  // v16：閃身、下潛、前傾都用陀螺儀；拇指只管手、走位、墊步
+  const logCount=t=>page.evaluate(t=>JSON.parse(window.__fightLab.logPayload()).events.filter(e=>e.type===t).length,t);
+  const logLast=t=>page.evaluate(t=>{const a=JSON.parse(window.__fightLab.logPayload()).events.filter(e=>e.type===t);return a[a.length-1]||null;},t);
+  await page.waitForTimeout(800);await sendOri(0,0,200);await page.click("#gyroRecenterBtn");await sendOri(0,0,150);
+  const slips0=await logCount('slip');
+  await touch("touchStart",[[200,280,91],[640,280,92]]);
+  const keepOri=sendOri(0,0,900);await page.waitForTimeout(400);
+  for(let i=1;i<=4;i++){await touch("touchMove",[[200+i*20,280,91],[640+i*20,280,92]]);await page.waitForTimeout(16);}
+  await page.waitForTimeout(200);await touch("touchEnd",[]);await keepOri;
+  const gDrive=(await page.evaluate(()=>window.__fightRuntime.snapshot())).gyro.drives;
+  check("陀螺儀在帶身體時：兩指快速左右滑不閃身（閃身只看陀螺儀）",gDrive&&(await logCount('slip'))===slips0);
+  // 慢慢往前倒＝前傾（頭往前）不下潛
+  await page.waitForTimeout(500);
+  const camF0=await page.evaluate(()=>window.__fightRuntime.debugPose().cam);const ducks0=await logCount('duck');
+  await sendOri(0,0,1000,14);
+  const gF=(await page.evaluate(()=>window.__fightRuntime.snapshot())).gyro;const camF1=await page.evaluate(()=>window.__fightRuntime.debugPose().cam);
+  console.log("INFO  gyro lean forward "+JSON.stringify({pitch:+gF.pitch.toFixed(1),forwardCm:+(gF.forward*100).toFixed(1),camMove:+V(camF0,camF1).toFixed(3),ducks:(await logCount('duck'))-ducks0}));
+  check("手機慢慢往前倒＝身體前傾（頭往前），不會下潛",gF.forward>.08&&V(camF0,camF1)>.06&&(await logCount('duck'))===ducks0);
+  // 前傾中直拳有前傾加成
+  await page.evaluate(()=>window.__fightRuntime.debugPlace(1.5));
+  await touch("touchStart",[[640,280,93]]);const keepF=sendOri(0,0,500,14);await page.waitForTimeout(250);
+  for(let i=1;i<=4;i++){await touch("touchMove",[[640,280-i*22,93]]);await page.waitForTimeout(16);}
+  await touch("touchEnd",[]);await keepF;await page.waitForTimeout(300);
+  const bpLean=await logLast('body_power');
+  check("前傾時出直拳＝前傾加成",!!bpLean&&bpLean.lean>.05);
+  await sendOri(0,0,400,0);await page.click("#gyroRecenterBtn");await sendOri(0,0,200);await page.waitForTimeout(500);
+  // 傾斜帶動的旋轉：出右手時手機往左歪＝轉身發力（拳更快、更重）；同時超過門檻也會閃身，拳照樣出
+  const bp0=await logCount('body_power');
+  await touch("touchStart",[[640,280,94]]);await sendOri(0,0,200);
+  const tilt=sendOri(0,-14,140);
+  for(let i=1;i<=4;i++){await touch("touchMove",[[640-i*4,280-i*22,94]]);await page.waitForTimeout(16);}
+  await touch("touchEnd",[]);await tilt;await page.waitForTimeout(60);
+  const sTurn=await page.evaluate(()=>window.__fightRuntime.snapshot());
+  const bpTurn=await logLast('body_power');
+  console.log("INFO  body turn "+JSON.stringify({bp:bpTurn,action:sTurn.playerAction,hands:sTurn.playerHands,n:(await logCount('body_power'))-bp0}));
+  check("出右手時手機往左歪＝轉身發力：拳變快（動作時間變短）",!!bpTurn&&bpTurn.turn>=.3&&bpTurn.hand==='R');
+  check("陀螺儀閃身和出拳可以同時（邊閃邊打）",sTurn.playerAction==='slip'&&sTurn.playerHands.includes('R'));
+  await page.waitForTimeout(900);await sendOri(-14,0,300);await page.click("#gyroRecenterBtn");await sendOri(0,0,200);
+  // v16：左手按住護架、右手甩出拳
+  await page.evaluate(()=>window.__fightRuntime.debugPlace(1.6));await page.waitForTimeout(600);
+  const p0=await logCount('punch');
+  await touch("touchStart",[[200,280,95]]);await page.waitForTimeout(200);
+  await touch("touchStart",[[200,280,95],[640,280,96]]);await page.waitForTimeout(200);
+  for(let i=1;i<=4;i++){await touch("touchMove",[[200,280,95],[640,280-i*22,96]]);await page.waitForTimeout(16);}
+  await touch("touchEnd",[[640,192,96]]);await page.waitForTimeout(90);// CDP：touchEnd 列出的是「放開的那一指」
+  const sGuard=await page.evaluate(()=>window.__fightRuntime.snapshot());
+  await page.waitForTimeout(500);await touch("touchEnd",[]);
+  console.log("INFO  guard+punch "+JSON.stringify({guard:sGuard.playerGuard,hands:sGuard.playerHands,punches:(await logCount('punch'))-p0}));
+  check("左手按住護架、右手甩出拳：右拳出去時護架還在",sGuard.playerGuard===true&&sGuard.playerHands==='R'&&(await logCount('punch'))===p0+1);
+  // v17 規則 9：拇指剛滑進移動區 0.2 秒內，陀螺儀不觸發閃身（換握法會讓手機歪）；之後照常
+  await page.waitForTimeout(600);await sendOri(0,0,200);await page.click("#gyroRecenterBtn");await sendOri(0,0,200);await page.waitForTimeout(500);
+  {
+    const sl0=await logCount('slip');
+    await touch("touchStart",[[300,262,99]]);
+    for(let i=1;i<=4;i++){await touch("touchMove",[[300,262+i*10,99]]);await page.waitForTimeout(16);}
+    await sendOri(0,16,80);await page.waitForTimeout(60);
+    const blocked=(await logCount('slip'))===sl0;
+    await sendOri(16,0,250);await page.waitForTimeout(150);
+    await sendOri(0,16,80);await page.waitForTimeout(80);
+    const later=(await logCount('slip'))===sl0+1;
+    await touch("touchEnd",[]);await sendOri(16,0,300);await page.click("#gyroRecenterBtn");await sendOri(0,0,200);
+    console.log("INFO  gyro move-zone hold "+JSON.stringify({blocked,later}));
+    check("剛滑進移動區 0.2 秒內歪手機不閃身；之後照常閃身",blocked&&later);
+  }
+  // v16 墊步：走位中兩指往前快推也算；墊步後馬上甩右手會出拳
+  await page.waitForTimeout(400);await page.evaluate(()=>window.__fightRuntime.debugPlace(2.6));await page.waitForTimeout(300);
+  const st0=await logCount('step'),p1=await logCount('punch');
+  // v17：左拇指在移動區往前走、右拇指在外面護架；兩指一起快推＝墊步；右手再甩＝出拳
+  await touch("touchStart",[[300,250,97],[690,300,98]]);await page.waitForTimeout(100);
+  for(let i=1;i<=5;i++){await touch("touchMove",[[300,250+i*10,97],[690,300,98]]);await page.waitForTimeout(30);}
+  for(let i=1;i<=8;i++){await touch("touchMove",[[300,300-i*5,97],[690,300,98]]);await page.waitForTimeout(40);}
+  const walking=(await page.evaluate(()=>window.__fightRuntime.snapshot().input.movers))==='L';
+  await page.waitForTimeout(250);
+  for(let i=1;i<=4;i++){await touch("touchMove",[[300,260-i*14,97],[690,300-i*14,98]]);await page.waitForTimeout(16);}
+  await page.waitForTimeout(250);
+  const stepped=(await logCount('step'))-st0;
+  for(let i=1;i<=4;i++){await touch("touchMove",[[300,204,97],[690,244-i*22,98]]);await page.waitForTimeout(16);}
+  await touch("touchEnd",[[690,156,98]]);await page.waitForTimeout(400);await touch("touchEnd",[]);
+  console.log("INFO  walk+step+punch "+JSON.stringify({walking,steps:stepped,punches:(await logCount('punch'))-p1}));
+  check("移動區走位中兩指往前快推＝墊步（不用先站定）",walking&&stepped===1);
+  check("墊步後不用放開重按，右手甩出去就出拳",(await logCount('punch'))===p1+1);
+  // v12 近距離護架：最近距離時對手胸口露出 ≥ 60%、頭完全露出（量 8 次取最小）
+  await page.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(false);});
+  await page.click("#gyroRecenterBtn");
+  await touch("touchStart",[[200,280,61],[640,280,62]]);
+  const ex=[];for(let i=0;i<8;i++){await page.evaluate(()=>window.__fightRuntime.debugPlace(1.3));await page.waitForTimeout(250);ex.push(await page.evaluate(()=>window.__fightRuntime.debugExposure()));}
+  await page.screenshot({path:process.env.CLOSE_SHOT||"/dev/null"}).catch(()=>{});
+  await touch("touchEnd",[]);
+  const exMin=k=>Math.min(...ex.map(e=>e[k]));
+  console.log("INFO  close exposure "+JSON.stringify({chestMin:exMin('chest'),armsMin:exMin('arms'),headMin:exMin('head'),armsAvg:+(ex.reduce((a,e)=>a+e.arms,0)/ex.length).toFixed(2)}));
+  check("最近距離按住護架：對手胸口露出 ≥ 60%、頭完全露出",exMin('chest')>=.6&&exMin('head')===1);
+  // v13 對手蒙皮：畫面上的手臂要連到拳套與手肘（v10～v12 模型綁錯骨頭，手臂停在初始姿勢、拳套飛出去）
+  const sk=[];let skAttack=0;
+  await page.evaluate(()=>window.__fightRuntime.debugFreezeEnemy(false));
+  for(let t=0;t<400&&(sk.length<12||skAttack<2);t++){await page.evaluate(()=>window.__fightRuntime.debugPlace(1.8));await page.waitForTimeout(40);
+    const e=await page.evaluate(()=>window.__fightRuntime.debugEnemy());if(e.state==='active'||((e.state==='windup'||t%10===0)&&sk.length<12)){if(e.state==='active')skAttack++;sk.push(await page.evaluate(()=>window.__fightRuntime.debugSkin()));}}
+  const skMax=k=>Math.max(...sk.map(x=>x[k]));
+  console.log("INFO  enemy skin "+JSON.stringify({samples:sk.length,active:skAttack,bones:sk[0]&&sk[0].bonesUsed,handGap:Math.max(skMax('handGapL'),skMax('handGapR')),elbowGap:Math.max(skMax('elbowGapL'),skMax('elbowGapR')),armStretch:skMax('armStretch'),reachLean:skMax('reachLean'),reachStep:skMax('reachStep')}));
+  await page.screenshot({path:process.env.ARM_SHOT||"/dev/null"}).catch(()=>{});
+  check("對手模型綁到各自骨頭（不是全部綁在根骨頭）",sk.length>0&&sk[0].bonesUsed>=15);
+  check("對手手臂照人體長度、出拳不拉長（肩到拳套 ≤ 手臂長 × 1.05）",sk.length>0&&skMax('armStretch')<=1.05);
+  check("對手出拳時畫面上的前臂連到拳套、上臂連到手肘（誤差 ≤ 2 公分）",sk.length>=6&&skAttack>=1&&Math.max(skMax('handGapL'),skMax('handGapR'),skMax('elbowGapL'),skMax('elbowGapR'))<=.02);
+  // v15 S2：對手出拳路線與衝擊姿勢（研究紀錄 16 §5：直拳肘 113°、勾拳 117°、上勾／身體拳 100°；膝 143～146°）
+  // 距離 1.3 公尺（拳打得到的距離），每種拳左右手各一次；量「判定那一刻」（出手後 0.08 秒）的出拳手肘角與兩膝角。
+  // 量的時候關掉「對手拳套停在玩家護架表面」，量的是拳本身的姿勢。
+  const s2=[];
+  for(const [type,side] of [["jab",-1],["jab",1],["hook",-1],["hook",1],["body",-1],["body",1]]){
+    s2.push(await page.evaluate(async ([type,side])=>{const rt=window.__fightRuntime;rt.debugForceAttack(type,side,true);const t0=performance.now();let prev=rt.debugImpactPose();
+      while(performance.now()-t0<9000){const p=rt.debugImpactPose();if(p&&p!==prev&&p.type===type&&p.side===side)return p;if(!(p&&p!==prev))rt.debugPlace(1.3);prev=p;await new Promise(r=>requestAnimationFrame(r));}return null;},[type,side]));
+  }
+  await page.evaluate(()=>window.__fightRuntime.debugForceAttack(null));
+  console.log("INFO  S2 impact "+JSON.stringify(s2.map(p=>p&&[p.type,p.side,p.kind,p.elbow,p.knees])));
+  check("S2：四種拳都量到衝擊姿勢（前手／後手直拳、勾拳、身體拳）",s2.every(p=>p&&p.u>=.36&&p.u<=.42));
+  check("S2：衝擊瞬間出拳手肘角 100～120°（手臂沒有伸直）",s2.every(p=>p&&p.elbow>=100&&p.elbow<=120));
+  check("S2：衝擊瞬間前腳膝 140～150°、後腳膝 138～153°",s2.every(p=>p&&p.knees[0]>=140&&p.knees[0]<=150&&p.knees[1]>=138&&p.knees[1]<=153));
+  // v16：陀螺儀開著時，閃身課用陀螺儀教：說明改成歪手機、停格時寫「手機往哪邊歪」，歪了就解除停格並閃開
+  await page.evaluate(()=>window.__fightRuntime.finishRound());await page.waitForTimeout(2100);
+  await page.click("#gyroRecenterBtn").catch(()=>{});
+  await page.evaluate(()=>{document.getElementById('overlay').style.display='flex';window.__fightLab.startTutorial();window.__fightLab.selectLabItem('slip');});
+  await sendOri(0,0,300);await page.click("#gyroRecenterBtn").catch(()=>{});
+  const gyroCoach=await page.evaluate(()=>document.getElementById('coachText').textContent);
+  let gHold=false;for(let k=0;k<80&&!gHold;k++){await sendOri(0,0,100);gHold=await page.evaluate(()=>!document.getElementById('tutHold').hidden);}
+  const gInfo=await page.evaluate(()=>{const p=JSON.parse(window.__fightLab.logPayload());const h=[...p.events].reverse().find(e=>e.type==='tut_hold');return {dir:h?h.dir:0,text:document.getElementById('tutHoldMain').textContent};});
+  await page.screenshot({path:process.env.TUT_GYRO_SHOT||"/dev/null"}).catch(()=>{});
+  await sendOri(0,gInfo.dir*14,120);await sendOri(gInfo.dir*14,gInfo.dir*14,300);
+  for(let k=0;k<30;k++){await sendOri(gInfo.dir*14,gInfo.dir*14,100);if(await page.evaluate(()=>{const p=JSON.parse(window.__fightLab.logPayload());return p.events.slice(p.events.findLastIndex(e=>e.type==='tutorial_step')).some(e=>e.type==='evaded'||e.type==='hit_taken'||e.type==='arm_block');}))break;}
+  const gRes=await page.evaluate(()=>{const p=JSON.parse(window.__fightLab.logPayload());const ev=p.events.slice(p.events.findLastIndex(e=>e.type==='tutorial_step'));return {ok:ev.some(e=>e.type==='tut_hold_done'&&e.ok),evaded:ev.filter(e=>e.type==='evaded'&&e.dodge==='slip').length,frozen:document.body.classList.contains('tutFreeze')};});
+  console.log("INFO  tutorial gyro slip "+JSON.stringify({coach:gyroCoach.slice(0,16),hold:gHold,...gInfo,...gRes}));
+  check("陀螺儀開著：閃身課說明改成歪手機，停格時寫「手機往哪邊歪」",/歪/.test(gyroCoach)&&gHold&&/手機往(左|右)歪/.test(gInfo.text));
+  check("陀螺儀閃身課：照提示歪手機＝停格解除、閃過",gRes.ok&&gRes.evaded>=1&&!gRes.frozen);
+  await page.evaluate(()=>window.__fightLab.exitTutorial(false));
+  // ===== v18：破綻（擋下→反擊）、破防、命中回饋（震動＋特效）、預設簡單、結算評價 =====
+  {
+    const p2=await browser.newPage({viewport:{width:844,height:390},hasTouch:true,isMobile:true});
+    p2.on("pageerror",e=>errors.push("v18: "+e.message));
+    await p2.addInitScript(()=>{window.__buzz=[];navigator.vibrate=function(p){window.__buzz.push(p);return true;};});
+    if(process.env.THREE_LOCAL_DIR)await p2.route("https://cdn.jsdelivr.net/npm/three@0.180.0/**",r=>{const u=new URL(r.request().url());r.fulfill({path:path.join(process.env.THREE_LOCAL_DIR,u.pathname.replace("/npm/three@0.180.0","")),contentType:"application/javascript"});});
+    await p2.goto(url.replace(/&diff=[a-z]+/,""));await p2.waitForFunction(()=>!!window.__fightRuntime,null,{timeout:20000});
+    check("v18：第一次玩預設難度＝簡單",await p2.evaluate(()=>document.querySelector('#diffTabs .diffTab.selected').dataset.diff==='easy'));
+    const c2=await p2.context().newCDPSession(p2);
+    const tp=(type,pts)=>c2.send("Input.dispatchTouchEvent",{type,touchPoints:pts.map(([x,y,id])=>({x,y,id,radiusX:5,radiusY:5}))});
+    const ev2=t=>p2.evaluate(t=>JSON.parse(window.__fightLab.logPayload()).events.filter(e=>e.type===t).length,t);
+    const openNow=()=>p2.evaluate(()=>!document.getElementById('openCue').hidden);
+    await p2.click("#startBtn");await p2.waitForTimeout(700);
+    const L=[200,250,1],R=[640,250,2];
+    let sawOpen=false,landed=false,fxSeen=false,blockedBefore=0;
+    for(let round=0;round<5&&!landed;round++){
+      await tp("touchStart",[L]);await tp("touchStart",[L,R]);
+      let open=false;for(let k=0;k<400&&!open;k++){await p2.waitForTimeout(25);open=await openNow();}
+      if(!open){await tp("touchEnd",[]);break;}
+      sawOpen=true;const h0=await ev2('clean_hit');blockedBefore=await ev2('enemy_block');
+      await tp("touchEnd",[[R[0],R[1],R[2]]]);// CDP：touchEnd 列出的是「放開的那一指」
+      await tp("touchStart",[L,[640,250,3]]);
+      for(let i=1;i<=4;i++){await tp("touchMove",[L,[640,250-i*20,3]]);await p2.waitForTimeout(16);}
+      await tp("touchEnd",[[640,170,3]]);
+      for(let k=0;k<40&&!landed;k++){await p2.waitForTimeout(20);landed=(await ev2('clean_hit'))>h0;}
+      if(landed)fxSeen=await p2.evaluate(()=>document.querySelectorAll('#fx .fxBurst,#fx .fxNum').length>0);
+      await tp("touchEnd",[]);await p2.waitForTimeout(500);
+    }
+    const buzz=await p2.evaluate(()=>window.__buzz);
+    console.log("INFO  v18 counter "+JSON.stringify({sawOpen,landed,fxSeen,buzz:buzz.slice(0,10)}));
+    check("v18：按住護架擋下對手的拳後，出現「破綻！」提示",sawOpen);
+    check("v18：破綻中出直拳打得進去（v17 幾乎都被手臂攔下）",landed);
+    check("v18：命中時畫面出現星爆／傷害數字",fxSeen);
+    check("v18：命中時呼叫震動（打中的那一下 ≥ 40 毫秒）",buzz.some(b=>(Array.isArray(b)?b[0]:b)>=40));
+    // 破防：對手架著不動，連打他的護架
+    await p2.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(true);window.__fightRuntime.debugPlace(1.6);});await p2.waitForTimeout(500);
+    let brk=0;for(let k=0;k<12&&!brk;k++){await p2.evaluate(k=>window.__fightRuntime.debugPunch(k%2?'L':'R','jab'),k);await p2.waitForTimeout(750);await p2.evaluate(()=>window.__fightRuntime.debugKeep());brk=await ev2('guard_break');}
+    console.log("INFO  v18 guard break "+JSON.stringify({brk,blocks:await ev2('enemy_block')}));
+    check("v18：連打對手護架會破防",brk>=1);
+    await p2.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(false);window.__fightRuntime.finishRound();});await p2.waitForTimeout(2200);
+    const card=await p2.evaluate(()=>document.getElementById('card').textContent);
+    check("v18：結算卡有評價、命中率、最高連擊",/評價 [SABCD]/.test(card)&&/命中 \d+／出拳 \d+/.test(card)&&/最高連擊/.test(card));
+    await p2.close();
+  }
+  // ===== v19：真人模擬評測找到的三個輸入問題 =====
+  {
+    const p3=await browser.newPage({viewport:{width:844,height:390},hasTouch:true,isMobile:true});
+    p3.on("pageerror",e=>errors.push("v19: "+e.message));
+    if(process.env.THREE_LOCAL_DIR)await p3.route("https://cdn.jsdelivr.net/npm/three@0.180.0/**",r=>{const u=new URL(r.request().url());r.fulfill({path:path.join(process.env.THREE_LOCAL_DIR,u.pathname.replace("/npm/three@0.180.0","")),contentType:"application/javascript"});});
+    await p3.goto(url);await p3.waitForFunction(()=>!!window.__fightRuntime,null,{timeout:20000});
+    const c3=await p3.context().newCDPSession(p3);
+    const tp=(type,pts)=>c3.send("Input.dispatchTouchEvent",{type,touchPoints:pts.map(([x,y,id])=>({x,y,id,radiusX:5,radiusY:5}))});
+    const evs=i=>p3.evaluate(i=>window.__fightRuntime.debugEvents(i),i),nEv=()=>p3.evaluate(()=>window.__fightRuntime.debugHuman().nEv);
+    await p3.click("#startBtn");await p3.waitForTimeout(600);
+    await p3.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(true);window.__fightRuntime.debugPlace(1.7);});
+    // ① 甩到底、停約 0.05 秒才抬手：要算出拳（v18 以前會被當成沒出拳）
+    // 雲端環境第一下觸控常被延遲（著色器編譯），所以做三次，取「真的停了 30～110 毫秒才放開」的那幾次來判
+    let i0=await nEv(),e1=[],stopLift={tried:0,valid:0,punched:0};
+    await p3.waitForTimeout(1200);
+    for(let k=0;k<4;k++){
+      i0=await nEv();
+      await tp("touchStart",[[640,280,1]]);await p3.waitForTimeout(300);
+      for(let i=1;i<=4;i++){await tp("touchMove",[[640,280-i*20,1]]);await p3.waitForTimeout(16);}
+      await p3.waitForTimeout(45);await tp("touchEnd",[[640,200,1]]);await p3.waitForTimeout(500);
+      e1=await evs(i0);stopLift.tried++;
+      const pu=e1.find(e=>e.type==='punch'),no=e1.find(e=>e.type==='release_no_punch');
+      const gaps=no&&no.gaps?no.gaps.split('/').map(Number):null,lastGap=gaps?gaps[gaps.length-2]:60;
+      if(pu){stopLift.valid++;stopLift.punched++;}else if(lastGap<=110)stopLift.valid++;
+    }
+    console.log("INFO  v19 stop-then-lift "+JSON.stringify(stopLift));
+    check("v19：甩到底停一下才放開，也算出拳",stopLift.valid>=2&&stopLift.punched===stopLift.valid);
+    // ② 拳套放低、往上甩到底、停一下才放開：要是上勾拳（以前會被認成直拳）
+    i0=await nEv();
+    await tp("touchStart",[[640,270,2]]);await p3.waitForTimeout(150);
+    for(let i=1;i<=10;i++){await tp("touchMove",[[640,270+i*6,2]]);await p3.waitForTimeout(30);}
+    await p3.waitForTimeout(250);
+    for(let i=1;i<=5;i++){await tp("touchMove",[[640,330-i*18,2]]);await p3.waitForTimeout(16);}
+    await p3.waitForTimeout(50);await tp("touchEnd",[[640,240,2]]);await p3.waitForTimeout(300);
+    e1=await evs(i0);
+    check("v19：放低後往上甩、停一下才放開＝上勾拳",e1.some(e=>e.type==='punch'&&e.kind==='upper'));
+    // ③ 拇指閃身後不用放開重按，直接甩就能反擊；閃身那一滑本身不會變成出拳
+    await p3.waitForTimeout(900);i0=await nEv();
+    await tp("touchStart",[[200,280,3]]);await tp("touchStart",[[200,280,3],[640,280,4]]);await p3.waitForTimeout(500);
+    for(let i=1;i<=5;i++){await tp("touchMove",[[200+i*16,280,3],[640+i*16,280,4]]);await p3.waitForTimeout(16);}
+    await p3.waitForTimeout(420);
+    for(let i=1;i<=4;i++){await tp("touchMove",[[280,280,3],[720,280-i*20,4]]);await p3.waitForTimeout(16);}
+    await tp("touchEnd",[[720,200,4]]);await p3.waitForTimeout(300);await tp("touchEnd",[[280,280,3]]);await p3.waitForTimeout(200);
+    e1=await evs(i0);
+    console.log("INFO  v19 slip-counter "+JSON.stringify(e1.filter(e=>/slip|punch/.test(e.type)).map(e=>e.type+(e.kind?':'+e.kind:''))));
+    check("v19：拇指閃身後直接甩＝出拳（不用先放開再按）",e1.some(e=>e.type==='slip')&&e1.filter(e=>e.type==='punch').length===1);
+    await p3.close();
+  }
+  check("沒有頁面錯誤",errors.length===0);
+}catch(e){check("模擬執行: "+e.message,false);}
+await browser.close();server.close();
+process.exit(failed?1:0);

@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#101722">
 <title>Fight 拳擊操作測試</title>
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Fight">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <script type="importmap">
 {
   "imports": {
@@ -16,10 +23,12 @@
 <style>
 :root{color-scheme:dark;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101722;color:#f1eee7;touch-action:none;user-select:none}
+:root{--sat:env(safe-area-inset-top,0px);--sar:env(safe-area-inset-right,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--ui:1}
+html.rot{--sat:env(safe-area-inset-right,0px);--sar:env(safe-area-inset-bottom,0px);--sab:env(safe-area-inset-left,0px);--sal:env(safe-area-inset-top,0px)}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101722;color:#f1eee7;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
 #game{position:fixed;inset:0;width:100%;height:100%;display:block}
 #vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 42%,rgba(0,0,0,.42) 100%);z-index:1}
-#hud{position:fixed;z-index:5;top:max(10px,env(safe-area-inset-top));left:12px;right:12px;display:flex;gap:10px;align-items:flex-start;pointer-events:none}
+#hud{position:fixed;z-index:5;top:max(10px,var(--sat));left:max(12px,var(--sal));right:max(12px,var(--sar));display:flex;gap:10px;align-items:flex-start;pointer-events:none}
 .panel{background:rgba(9,15,24,.72);border:1px solid rgba(255,255,255,.15);border-radius:12px;padding:9px 11px;backdrop-filter:blur(8px);min-width:0}
 .meter{height:8px;background:rgba(255,255,255,.14);border-radius:8px;overflow:hidden;margin-top:5px}
 .meter>i{height:100%;display:block;width:100%;background:#e36b62;transition:width .12s linear}
@@ -43,7 +52,7 @@ button{font:700 13px system-ui,-apple-system,"Noto Sans TC",sans-serif;color:#f4
 button.active{background:#d7a64e;color:#171b21;border-color:#ffe2a2}
 button.guardOn{background:#4f809c;border-color:#b8e6ff}
 #modeText{font-size:10px;color:#dce3ed;text-align:right;text-shadow:0 1px 4px #000}
-#modeText{position:fixed;z-index:6;right:16px;bottom:max(22px,env(safe-area-inset-bottom));max-width:calc(100vw - 160px);padding:5px 8px;background:rgba(8,13,21,.72);border:1px solid rgba(255,255,255,.16);border-radius:4px;pointer-events:none}
+#modeText{position:fixed;z-index:6;right:max(16px,var(--sar));bottom:max(22px,var(--sab));max-width:calc(100vw - 160px);padding:5px 8px;background:rgba(8,13,21,.72);border:1px solid rgba(255,255,255,.16);border-radius:4px;pointer-events:none}
 #orientationHint{position:fixed;z-index:11;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,360px);padding:12px 16px;border:1px solid var(--arena-gold);border-radius:6px;background:rgba(8,13,21,.94);color:#f1e6ce;text-align:center;line-height:1.6;font-size:13px;pointer-events:none;box-shadow:0 8px 28px #0009}
 #orientationHint[hidden]{display:none}
 #overlay{position:fixed;z-index:20;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(5,9,15,.76);backdrop-filter:blur(7px)}
@@ -52,18 +61,18 @@ button.guardOn{background:#4f809c;border-color:#b8e6ff}
 #card p{font-size:13px;line-height:1.65;color:#cbd4e0;margin:8px 0}
 #card button{width:100%;margin-top:12px;background:#d7a64e;color:#141a21;border:0;min-height:48px}
 #footerNote{font-size:10px!important;color:#98a5b6!important}
-#stageTabs{position:absolute;top:max(10px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;gap:6px;z-index:21}
+#stageTabs{position:absolute;top:max(10px,var(--sat));left:50%;transform:translateX(-50%);display:flex;gap:6px;z-index:21}
 #stageTabs .stageTab{min-width:96px;min-height:40px;padding:8px 12px;font-size:13px}
 #stageTabs .stageTab.selected{background:var(--arena-gold);color:#171b21;border-color:#f1d39a}
 #overlay{padding-top:62px!important}#card{max-height:calc(100vh - 72px);overflow-y:auto}
 /* ---- 新手教學／調整 ---- */
-#labToggle,#fsBtn{position:fixed;z-index:23;top:max(6px,env(safe-area-inset-top));min-height:32px;min-width:0;padding:4px 11px;font-size:12px;border-radius:16px;background:rgba(8,13,21,.78);color:#f1e6ce;border:1px solid var(--arena-line);box-shadow:none}
-#labToggle{left:max(6px,env(safe-area-inset-left))}
+#labToggle,#fsBtn{position:fixed;z-index:23;top:max(6px,var(--sat));min-height:32px;min-width:0;padding:4px 11px;font-size:12px;border-radius:16px;background:rgba(8,13,21,.78);color:#f1e6ce;border:1px solid var(--arena-line);box-shadow:none}
+#labToggle{left:max(6px,var(--sal))}
 #labToggle.on{background:var(--arena-gold);color:#171b21}
-#fsBtn{right:max(10px,env(safe-area-inset-right));top:calc(max(6px,env(safe-area-inset-top)) + 76px);z-index:24}
-#fsNote{position:fixed;z-index:25;right:max(10px,env(safe-area-inset-right));top:calc(max(6px,env(safe-area-inset-top)) + 114px);width:min(300px,62vw);padding:8px 11px;font-size:12px;line-height:1.55;color:#f1e6ce;background:rgba(8,13,21,.95);border:1px solid var(--arena-gold);border-radius:8px;box-shadow:0 6px 22px #000a}
+#fsBtn{right:max(10px,var(--sar));top:calc(max(6px,var(--sat)) + 76px);z-index:24}
+#fsNote{position:fixed;z-index:25;right:max(10px,var(--sar));top:calc(max(6px,var(--sat)) + 114px);width:min(300px,62vw);padding:8px 11px;font-size:12px;line-height:1.55;color:#f1e6ce;background:rgba(8,13,21,.95);border:1px solid var(--arena-gold);border-radius:8px;box-shadow:0 6px 22px #000a}
 #fsNote[hidden]{display:none}
-#gyroRecenterBtn{position:fixed;z-index:24;right:calc(max(10px,env(safe-area-inset-right)) + 128px);top:calc(max(6px,env(safe-area-inset-top)) + 76px);min-height:32px;min-width:0;padding:4px 11px;font-size:12px;border-radius:16px;background:rgba(8,13,21,.78);color:#f1e6ce;border:1px solid var(--arena-line);box-shadow:none}
+#gyroRecenterBtn{position:fixed;z-index:24;right:calc(max(10px,var(--sar)) + 128px);top:calc(max(6px,var(--sat)) + 76px);min-height:32px;min-width:0;padding:4px 11px;font-size:12px;border-radius:16px;background:rgba(8,13,21,.78);color:#f1e6ce;border:1px solid var(--arena-line);box-shadow:none}
 #gyroRecenterBtn[hidden],#gyroCal[hidden]{display:none}
 #gyroCal{position:fixed;z-index:27;left:50%;top:50%;transform:translate(-50%,-50%);width:min(92vw,520px);max-height:94vh;overflow:auto;padding:12px 16px;background:rgba(8,13,21,.97);border:1px solid var(--arena-gold);border-radius:10px;color:#f1e6ce;font-size:13px;line-height:1.55;box-shadow:0 10px 32px #000c}
 #gyroCal .calTitle{font-weight:800;font-size:15px;color:#d7a64e}
@@ -77,7 +86,7 @@ button.guardOn{background:#4f809c;border-color:#b8e6ff}
 #gyroCal .calBtns button{min-height:36px;padding:4px 10px;font-size:12px;min-width:0}
 #gyroCal .calBtns button:disabled{opacity:.4}
 #labToggle[hidden],#labPanel[hidden],#coach[hidden],#enemyCue[hidden]{display:none}
-#labPanel{position:fixed;z-index:22;top:calc(max(6px,env(safe-area-inset-top)) + 40px);left:max(6px,env(safe-area-inset-left));width:clamp(240px,40vw,380px);max-height:calc(100vh - 60px);overflow-y:auto;padding:10px 12px;background:rgba(8,13,21,.94);border:1px solid var(--arena-line);border-radius:10px;font-size:12px;color:#e8e4da;touch-action:pan-y}
+#labPanel{position:fixed;z-index:22;top:calc(max(6px,var(--sat)) + 40px);left:max(6px,var(--sal));width:clamp(240px,40vw,380px);max-height:calc(100vh - 60px);overflow-y:auto;padding:10px 12px;background:rgba(8,13,21,.94);border:1px solid var(--arena-line);border-radius:10px;font-size:12px;color:#e8e4da;touch-action:pan-y}
 #labPanel .labHead{display:flex;flex-direction:column;gap:2px;margin-bottom:6px}#labPanel .labHead b{font-size:13px;color:#dfbc78}#labPanel .labHead span{color:#aab3c2;font-size:11px}
 #labPanel button,#labPanel select{min-height:30px;min-width:0;padding:3px 8px;font-size:11.5px;border-radius:6px;flex:none;background:rgba(255,255,255,.06);color:#f1e6ce;border:1px solid rgba(255,255,255,.22);box-shadow:none}
 #labPanel button.selected{background:var(--arena-gold);color:#171b21;border-color:#f1d39a}
@@ -86,7 +95,7 @@ button.guardOn{background:#4f809c;border-color:#b8e6ff}
 #labPanel .labStats{font:11px/1.5 ui-monospace,monospace;color:#dfbc78;margin:6px 0 2px}
 #labPanel .labHelp{color:#aab3c2;margin:4px 0}
 #labPanel .labBtns{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
-#coach{position:fixed;z-index:21;left:50%;top:max(6px,env(safe-area-inset-top));transform:translateX(-50%);width:clamp(260px,52vw,540px);padding:6px 12px 7px;background:rgba(8,13,21,.86);border:1px solid rgba(215,166,78,.6);border-radius:12px;text-align:center;color:#f1e6ce;pointer-events:none;box-shadow:0 8px 28px #0008;transition:transform .5s ease,top .5s ease}
+#coach{position:fixed;z-index:21;left:50%;top:max(6px,var(--sat));transform:translateX(-50%);width:clamp(260px,52vw,540px);padding:6px 12px 7px;background:rgba(8,13,21,.86);border:1px solid rgba(215,166,78,.6);border-radius:12px;text-align:center;color:#f1e6ce;pointer-events:none;box-shadow:0 8px 28px #0008;transition:transform .5s ease,top .5s ease}
 #coach.intro{animation:coachIntro 1.6s ease both}
 @keyframes coachIntro{0%{transform:translate(-50%,24vh) scale(1.18);opacity:0}15%{opacity:1}65%{transform:translate(-50%,24vh) scale(1.18)}100%{transform:translateX(-50%) scale(1)}}
 #coach .coachTop{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:#aab3c2}
@@ -162,8 +171,8 @@ button.guardOn{background:var(--arena-blue);border-color:#c1d8e8}
 #impactCue.parry{border-color:#8fd5d1;color:#ddffff}
 #impactCue.counter{border-color:#f0b35e;color:#fff0cf}
 #impactCue.stagger{border-color:#b18ed2;color:#f0ddff}
-#testToggle{position:fixed;z-index:12;right:10px;top:calc(env(safe-area-inset-top) + 120px);min-width:0;min-height:32px;padding:6px 9px;font-size:10px;border-radius:4px;opacity:.84}
-#testPanel{position:fixed;z-index:13;right:10px;top:calc(env(safe-area-inset-top) + 120px);width:min(218px,58vw);padding:10px;background:rgba(8,13,21,.96);border:1px solid var(--arena-line);box-shadow:0 8px 28px #000a;pointer-events:auto}
+#testToggle{position:fixed;z-index:12;right:10px;top:calc(var(--sat) + 120px);min-width:0;min-height:32px;padding:6px 9px;font-size:10px;border-radius:4px;opacity:.84}
+#testPanel{position:fixed;z-index:13;right:10px;top:calc(var(--sat) + 120px);width:min(218px,58vw);padding:10px;background:rgba(8,13,21,.96);border:1px solid var(--arena-line);box-shadow:0 8px 28px #000a;pointer-events:auto}
 #testPanel[hidden]{display:none}
 #testPanel .testTitle{font-size:10px;letter-spacing:.12em;color:#dfbc78;margin-bottom:7px}
 #testPanel .testRow{display:flex;gap:5px;margin:6px 0}
@@ -195,27 +204,35 @@ html.rot #card button{margin-top:8px}
 .fxBurst.hurt b{background:radial-gradient(circle,#fff 0 12%,#ffb3aa 38%,#d8463c 74%)}.fxBurst.hurt i{border-color:#ffb3aa}
 @keyframes fxStar{0%{opacity:1;transform:translate(-50%,-50%) rotate(var(--r,0deg)) scale(.22)}45%{opacity:1;transform:translate(-50%,-50%) rotate(var(--r,0deg)) scale(1.08)}100%{opacity:0;transform:translate(-50%,-50%) rotate(var(--r,0deg)) scale(1.22)}}
 @keyframes fxRing{0%{opacity:.95;transform:translate(-50%,-50%) scale(.2)}100%{opacity:0;transform:translate(-50%,-50%) scale(1.55)}}
-.fxNum{position:absolute;font:900 clamp(20px,6vh,32px)/1 system-ui,sans-serif;color:#fff3cf;text-shadow:0 2px 0 #7a2b12,0 0 12px rgba(255,170,60,.85);white-space:nowrap;animation:fxNum .74s ease-out forwards}
-.fxNum.big{font-size:clamp(28px,9vh,46px);color:#ffd35c}
+.fxNum{position:absolute;font:900 calc(clamp(20px,6vh,32px)*var(--ui))/1 system-ui,sans-serif;color:#fff3cf;text-shadow:0 2px 0 #7a2b12,0 0 12px rgba(255,170,60,.85);white-space:nowrap;animation:fxNum .74s ease-out forwards}
+.fxNum.big{font-size:calc(clamp(28px,9vh,46px)*var(--ui));color:#ffd35c}
 .fxNum.hurt{color:#ff9d94;text-shadow:0 2px 0 #4a0d0d,0 0 10px rgba(200,40,40,.8)}
 @keyframes fxNum{0%{opacity:0;transform:translate(-50%,-30%) scale(.6)}14%{opacity:1;transform:translate(-50%,-60%) scale(1.28)}30%{transform:translate(-50%,-78%) scale(1)}100%{opacity:0;transform:translate(-50%,-190%) scale(.95)}}
-#comboCue{position:absolute;right:5%;top:36%;font:900 italic clamp(24px,8vh,42px)/1 system-ui,sans-serif;color:#ffd35c;text-shadow:0 2px 0 #6b2a10,0 0 14px rgba(255,160,50,.75);opacity:0;transition:opacity .3s}
+#comboCue{position:absolute;right:max(5%,var(--sar));top:36%;font:900 italic calc(clamp(24px,8vh,42px)*var(--ui))/1 system-ui,sans-serif;color:#ffd35c;text-shadow:0 2px 0 #6b2a10,0 0 14px rgba(255,160,50,.75);opacity:0;transition:opacity .3s}
 #comboCue small{font-size:.5em;font-style:normal}
 #comboCue.on{opacity:1;animation:comboPop .18s ease-out}
 @keyframes comboPop{0%{transform:scale(1.55)}100%{transform:scale(1)}}
 #openCue{position:absolute;width:0;height:0;font-weight:900;color:#ffe27a;text-shadow:0 2px 0 #5a2a00,0 0 10px rgba(255,190,60,.95);white-space:nowrap}
 #openCue[hidden]{display:none}
 #openCue i{position:absolute;left:0;top:0;width:var(--d,70px);height:var(--d,70px);border-radius:50%;box-sizing:border-box;border:3px solid #ffd35c;box-shadow:0 0 14px rgba(255,190,60,.9),inset 0 0 10px rgba(255,190,60,.5);transform:translate(-50%,-50%);animation:openRing .34s ease-in-out infinite alternate}
-#openCue b{position:absolute;left:calc(var(--d,70px)*.62);top:calc(var(--d,70px)*-.42);font-size:clamp(17px,5.6vh,28px);line-height:1}
-#openCue span{position:absolute;left:calc(var(--d,70px)*.62);top:calc(var(--d,70px)*-.42 + clamp(19px,6.2vh,31px));font-size:clamp(11px,3.1vh,15px);color:#fff;line-height:1}
+#openCue b{position:absolute;left:calc(var(--d,70px)*.62);top:calc(var(--d,70px)*-.42);font-size:calc(clamp(17px,5.6vh,28px)*var(--ui));line-height:1}
+#openCue span{position:absolute;left:calc(var(--d,70px)*.62);top:calc(var(--d,70px)*-.42 + clamp(19px,6.2vh,31px)*var(--ui));font-size:calc(clamp(11px,3.1vh,15px)*var(--ui));color:#fff;line-height:1}
 @keyframes openRing{0%{transform:translate(-50%,-50%) scale(1)}100%{transform:translate(-50%,-50%) scale(1.12)}}
-#fxBanner{--rot:-7deg;position:absolute;left:23%;top:43%;opacity:0;transform:translate(-50%,-50%) rotate(var(--rot)) scale(.5);font:900 italic clamp(24px,9.5vh,46px)/1 system-ui,sans-serif;letter-spacing:.06em;color:#fff;text-shadow:0 3px 0 #8a1f12,0 0 18px rgba(255,120,40,.95);white-space:nowrap}
+#fxBanner{--rot:-7deg;position:absolute;left:23%;top:43%;opacity:0;transform:translate(-50%,-50%) rotate(var(--rot)) scale(.5);font:900 italic calc(clamp(24px,9.5vh,46px)*var(--ui))/1 system-ui,sans-serif;letter-spacing:.06em;color:#fff;text-shadow:0 3px 0 #8a1f12,0 0 18px rgba(255,120,40,.95);white-space:nowrap}
 #fxBanner.evade,#fxBanner.parry{text-shadow:0 3px 0 #0d4f5a,0 0 18px rgba(80,220,230,.95)}
 #fxBanner.ko{--rot:0deg;left:50%;top:46%;font-size:clamp(44px,24vh,110px);color:#ffe9a8}
 #fxBanner.on{animation:fxBanner .95s cubic-bezier(.2,1.4,.4,1) forwards}
 #fxBanner.ko.on{animation-duration:1.7s}
 @keyframes fxBanner{0%{opacity:0;transform:translate(-50%,-50%) rotate(var(--rot)) scale(.4)}14%{opacity:1;transform:translate(-50%,-50%) rotate(var(--rot)) scale(1.12)}24%{transform:translate(-50%,-50%) rotate(var(--rot)) scale(1)}78%{opacity:1}100%{opacity:0;transform:translate(-50%,-58%) rotate(var(--rot)) scale(1)}}
-#message{top:24%!important;font-size:clamp(12px,2.1vw,17px)!important;font-weight:700!important}
+#message{top:max(24%,calc(var(--sat) + 102px))!important;font-size:calc(clamp(12px,2.1vw,17px)*var(--ui))!important;font-weight:700!important;padding:2px 10px;border-radius:12px;background:rgba(8,13,21,.6)}
+#hud,#card,#stageTabs,#modeText,#coach{zoom:var(--ui)}
+#fsBtn,#gyroRecenterBtn{top:calc(max(6px,var(--sat)) + 76px*var(--ui))!important;font-size:calc(12px*var(--ui))!important;min-height:calc(32px*var(--ui))!important}
+#gyroRecenterBtn{right:calc(max(10px,var(--sar)) + 128px*var(--ui))!important}
+#fsNote{top:calc(max(6px,var(--sat)) + 76px*var(--ui) + 38px*var(--ui))!important}
+#labToggle{font-size:calc(12px*var(--ui))!important;min-height:calc(32px*var(--ui))!important}
+#card{max-height:calc((100vh - 72px)/var(--ui))!important}
+html.rot #card{max-height:none!important}
+#hint{top:calc(max(10px,var(--sat)) + 80px*var(--ui))!important}
 .meter.guardMeter{height:5px}.meter.guardMeter>i{background:#8fc1e3}
 #hint{transition:opacity .6s}
 #card .statLine{font-size:13px;color:#f4e3b4}#card .statLine b{font-size:20px;color:#ffd35c;margin-right:6px}
@@ -313,7 +330,7 @@ html.rot #card button{margin-top:8px}
     <p><b>打法：</b>對手護架舉著時，拳會被他的手臂擋掉。①擋下他的拳（或歪手機閃過）→ 出現「破綻！」→ 出拳，可以連打幾拳。②一直打他的護架，藍色護架條歸零會「破防」。閃過或招架後的第一拳傷害最高。</p>
     <p>把對手生命打到 0 即 K.O. 獲勝；75 秒到時比生命值。</p>
     <p id="diffHelp"></p>
-    <p id="footerNote">版本 v18（擋下或閃過對手的拳→出現「破綻！」→反擊才打得進去；連打護架會破防；命中有震動、慢動作、特效；預設難度改簡單）。原型畫面與數值皆為簡化版本。沒有模擬真實人體肌肉或完整剛體物理。</p>
+    <p id="footerNote">版本 v19（擋下或閃過對手的拳→出現「破綻！」→反擊才打得進去；連打護架會破防；命中有震動、慢動作、特效；出拳、閃身、下潛的判定放寬，甩完停一下再放開也算；各種螢幕尺寸自動調整）。原型畫面與數值皆為簡化版本。沒有模擬真實人體肌肉或完整剛體物理。</p>
   </div>
 </div>
 <div id="webglError"></div>
@@ -329,6 +346,8 @@ html.rot #card button{margin-top:8px}
     root.classList.toggle('rot',rot);
     stage.style.width=(rot?window.innerHeight:window.innerWidth)+'px';
     stage.style.height=(rot?window.innerWidth:window.innerHeight)+'px';
+    var W=rot?window.innerHeight:window.innerWidth,H=rot?window.innerWidth:window.innerHeight;
+    root.style.setProperty('--ui',String(Math.round(Math.max(1,Math.min(2,W/860,H/430))*100)/100));
   };
   window.VW=function(){return root.classList.contains('rot')?window.innerHeight:window.innerWidth;};
   window.VH=function(){return root.classList.contains('rot')?window.innerWidth:window.innerHeight;};
@@ -339,7 +358,22 @@ html.rot #card button{margin-top:8px}
   applyLandscapeStage();
 })();
 </script>
+<script>
+// 裝置相容：遊戲程式（module）沒跑起來時，告訴玩家原因。
+(function(){
+  window.addEventListener('load',function(){setTimeout(function(){
+    if(window.__fightBoot)return;
+    var old=true;try{old=!(HTMLScriptElement.supports&&HTMLScriptElement.supports('importmap'));}catch(e){}
+    var el=document.getElementById('webglError');if(!el)return;
+    el.style.display='block';
+    el.textContent=old?'這台裝置的瀏覽器版本太舊，遊戲跑不起來。需要 iPhone／iPad iOS 16.4 以上，或 Android Chrome 89 以上。請更新系統或瀏覽器，或換用 Chrome／Safari 開啟。':'遊戲沒有載入成功，可能是網路擋住了程式檔。請確認網路後重新整理；若是在 LINE、Facebook 等 App 裡開的，請改用 Chrome 或 Safari 開啟。';
+  },6000);});
+  document.addEventListener('gesturestart',function(e){e.preventDefault();});
+  document.addEventListener('contextmenu',function(e){if(!(e.target&&e.target.closest&&e.target.closest('#labPanel,#card')))e.preventDefault();});
+})();
+</script>
 <script type="module">
+window.__fightBoot=1;
 import { bootstrap, bindBrowserLifecycle, bindPointerEvents, createGameLoop, createFramePacer } from './src/app/bootstrap.js';
 import { requestLandscapeMode } from './src/app/screen-orientation.js';
 let bootPhase='Three.js module import';
@@ -1427,6 +1461,8 @@ async function boot(systems){
   let presentationSequence=0;
   const audioState={context:null,master:null,noiseBuffer:null,enabled:true,volume:.72,activeVoices:0,lastEventAt:0};
   let qualityTier='MID',vfxEnabled=true;
+  const AUTO_DPR=[1,.8,.8,.64,.5];
+  const autoQ={on:!/[?&]runtime-simulation=1/.test(location.search)||/[?&]autoq=1/.test(location.search),step:0,n:0,sum:0,last:0,settleUntil:0,manual:false,fps:0};
   let vfxCursor=0;
   const vfxCount=96;
   const vfxGeometry=new THREE.BoxGeometry(.045,.045,.045);
@@ -1624,7 +1660,22 @@ async function boot(systems){
   let impactSlowUntil=0,impactSlowScale=1,comboCount=0,comboAt=-9,comboMax=0,openCueOn=false,hintHidden=false;
   // 震動：Android 的瀏覽器有；iPhone 的 Safari 沒有這個功能（會自動略過）
   const hapticSupported=typeof navigator!=='undefined'&&typeof navigator.vibrate==='function';
-  function buzz(pattern){if(!hapticSupported||!TUNING_INPUT.HAPTIC)return;inputDebug.buzzes=(inputDebug.buzzes||0)+1;try{navigator.vibrate(pattern);}catch(e){}}
+  const IS_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent||'')||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  const FEEL_BOOST=hapticSupported?1:1.3;// 沒有震動的裝置：鏡頭晃動加大補償
+  let iosHapticLabel=null;
+  function iosTick(){
+    try{
+      if(!iosHapticLabel){const l=document.createElement('label');l.hidden=true;l.setAttribute('aria-hidden','true');const i=document.createElement('input');i.type='checkbox';i.setAttribute('switch','');l.appendChild(i);document.body.appendChild(l);iosHapticLabel=l;}
+      iosHapticLabel.click();
+    }catch(e){}
+  }
+  function buzz(pattern){
+    if(!TUNING_INPUT.HAPTIC)return;
+    if(hapticSupported){inputDebug.buzzes=(inputDebug.buzzes||0)+1;try{navigator.vibrate(pattern);}catch(e){}return;}
+    if(!IS_IOS)return;
+    inputDebug.buzzes=(inputDebug.buzzes||0)+1;iosTick();
+    if(Array.isArray(pattern)&&pattern.length>=3)setTimeout(iosTick,pattern[0]+pattern[1]);
+  }
   // 命中不停格，改成慢動作：力量越大越慢、越久（使用者 2026-12-05 偏好）。ms＝真實時間，scale＝遊戲速度倍率
   function hitSlow(ms,scale){
     if(!(TUNING_INPUT.HITSTOP_MS>0)||!(ms>0))return;
@@ -1669,7 +1720,7 @@ async function boot(systems){
       const n=comboHit(),counter=!!d.counter;
       fxImpact(d.position,{head,strength:k,damage:d.damage,counter,flash:head?.28+.45*k:counter?.3:0});
       // 鏡頭：打中臉晃得比打中身體大，還會往前衝一下
-      player.shake=Math.max(player.shake,(head?.10:.06)+(head?.16:.08)*k);player.hitKick=Math.min(1,(player.hitKick||0)+(head?.55:.3)+.4*k);
+      player.shake=Math.max(player.shake,(head?.10:.06)+(head?.16:.08)*k);player.hitKick=Math.min(1,(player.hitKick||0)+((head?.55:.3)+.4*k)*FEEL_BOOST);
       const ms=Math.round((head?45:28)+(head?75:40)*k);
       buzz(counter||n>=3?[ms,28,Math.round(ms*.7)]:ms);
       if(counter)fxBanner('反擊！','counter');
@@ -2695,8 +2746,8 @@ async function boot(systems){
     if(includeShake&&player.shake>0){
       if(cameraShakeFrame!==frameTimestamp){
         cameraShakeFrame=frameTimestamp;
-        cameraShakeX=(Math.random()-.5)*player.shake*.22;
-        cameraShakeY=(Math.random()-.5)*player.shake*.14;
+        cameraShakeX=(Math.random()-.5)*player.shake*.22*FEEL_BOOST;
+        cameraShakeY=(Math.random()-.5)*player.shake*.14*FEEL_BOOST;
       }
       camera.position.x+=cameraShakeX;
       camera.position.y+=cameraShakeY;
@@ -2844,8 +2895,8 @@ async function boot(systems){
     if(!vfxEnabled)clearVfxPool();
     vfxToggleBtn.textContent=vfxEnabled?'特效：開':'特效：關';
     vfxToggleBtn.disabled=qualityTier==='LOW';
-    crowdBodies.visible=profile.crowd;crowdHeads.visible=profile.crowd;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,profile.dpr));
+    crowdBodies.visible=profile.crowd&&autoQ.step<2;crowdHeads.visible=profile.crowd&&autoQ.step<2;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,profile.dpr)*AUTO_DPR[autoQ.step]);
     renderer.setSize(VW(),VH(),false);
     if(qaPixelPass)qaPixelPass.setPixelSize(pixelScale);
     if(renderMode==='QB'){disposeQB();ensureQB();}
@@ -3163,7 +3214,7 @@ async function boot(systems){
     button.addEventListener('click',function(){setPixelScale(button.dataset.pixelScale);});
   });
   testPanel.querySelectorAll('[data-quality]').forEach(function(button){
-    button.addEventListener('click',function(){applyQualityTier(button.dataset.quality);});
+    button.addEventListener('click',function(){autoQ.manual=true;applyQualityTier(button.dataset.quality);});
   });
   pauseTestBtn.addEventListener('click',function(){setTestPaused(!testPaused);});
   let webglContextLost=false;
@@ -3204,7 +3255,21 @@ async function boot(systems){
     updateMetrics:(now,frameInterval)=>updateMetrics(now,frameInterval)
   });
   resetRenderSnapshots();
-  renderer.setAnimationLoop(frameTimestamp=>{if(framePacer.shouldRun(frameTimestamp))gameLoop.frame(frameTimestamp);});
+  function autoQualityTick(ts){
+    const d=ts-autoQ.last;autoQ.last=ts;
+    if(!gameStarted||gameEnded||document.hidden||!(d>0)||d>250||ts<autoQ.settleUntil){autoQ.n=0;autoQ.sum=0;return;}
+    autoQ.n++;autoQ.sum+=d;
+    if(autoQ.sum<2500)return;
+    const fps=1000*autoQ.n/autoQ.sum;autoQ.fps=fps;autoQ.n=0;autoQ.sum=0;
+    if(!autoQ.on||autoQ.manual||fps>=42||autoQ.step>=AUTO_DPR.length-1)return;
+    autoQ.step++;autoQ.settleUntil=ts+1500;
+    const caps={LOW:1.0,MID:1.25,HIGH:1.5};
+    if(autoQ.step>=2){crowdBodies.visible=false;crowdHeads.visible=false;}
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,caps[qualityTier]||1.15)*AUTO_DPR[autoQ.step]);
+    renderer.setSize(VW(),VH(),false);resizeRenderPipelines();
+    logEvt('auto_quality',{step:autoQ.step,fps:Math.round(fps)});
+  }
+  renderer.setAnimationLoop(frameTimestamp=>{autoQualityTick(frameTimestamp);if(framePacer.shouldRun(frameTimestamp))gameLoop.frame(frameTimestamp);});
   updateRenderButtons();
   ensureQB();
 
@@ -3226,9 +3291,9 @@ async function boot(systems){
   // 距離單位＝毫米（以 1 CSS px ≈ 0.159 mm 換算，手機瀏覽器 CSS px 約等於 Android dp【推測】）
   const TUNING_INPUT={
     EDGE:2.5,MIN_SEP:5,
-    PUNCH_WINDOW_MS:140,PUNCH_MIN:4.3,
+    PUNCH_WINDOW_MS:140,PUNCH_MIN:3.6,PUNCH_GRACE_MS:120,SLIP_NOPUNCH_MS:250,
     MOVE_RADIUS:8,MOVE_DEAD:.18,MOVE_COS:.6,
-    FAST_WINDOW_MS:160,SLIP_MIN:8,STEP_MIN:6.2,DUCK_MIN:7.4,SETTLE_MS:200,SETTLE_MAX:1.2,
+    FAST_WINDOW_MS:200,SLIP_MIN:6.5,STEP_MIN:6.2,DUCK_MIN:6.5,SETTLE_MS:200,SETTLE_MAX:1.8,
     STAMINA_SCALE:.04,
     SLIP_COOLDOWN:.30,STEP_COOLDOWN:.6,STEP_TIME:.18,STEP_SPEED:2.6,STEP_COST:4,
     GUARD_RANGE:.22,GUARD_MINCUT:1.5,GUARD_BETA:6,
@@ -3240,8 +3305,8 @@ async function boot(systems){
     // v18：PUNCH_TIME＝出拳動作時間倍率（越小越快）；HAPTIC＝命中震動（1 開 0 關）；MZ_ENTER_MMS＝拇指慢於這個速度滑進移動區才變搖桿（快甩經過不算）
     PUNCH_TIME:.75,HAPTIC:1,MZ_ENTER_MMS:120,PARRY_STILL:3,
     // v16：陀螺儀預設開（使用者 2026-11-29：閃身、下潛、前傾都用陀螺儀）；雲端模擬沒有感測器，維持關
-    GYRO_ON:/[?&]runtime-simulation=1/.test(location.search)?0:1,GYRO_INVERT:0,GYRO_PITCH_INVERT:0,GYRO_DEAD:2,GYRO_PIVOT:55,GYRO_LEAN:18,GYRO_DUCK_MAX:25,GYRO_SLIP_CM:9,GYRO_DUCK_CM:12,GYRO_VIEW:100,GYRO_COOLDOWN:.5,
-    GYRO_FWD_MAX:15,GYRO_DUCK_RATE:80,
+    GYRO_ON:/[?&]runtime-simulation=1/.test(location.search)?0:1,GYRO_INVERT:0,GYRO_PITCH_INVERT:0,GYRO_DRIFT_S:4,GYRO_DEAD:2,GYRO_PIVOT:55,GYRO_LEAN:18,GYRO_DUCK_MAX:25,GYRO_SLIP_CM:7,GYRO_DUCK_CM:10,GYRO_VIEW:100,GYRO_COOLDOWN:.5,
+    GYRO_FWD_MAX:15,GYRO_DUCK_RATE:55,
     // v16：傾斜／旋轉帶動出拳（往出拳方向轉得越快，拳越重、越快）；前傾讓直拳多一點力
     ROT_FULL:150,ROT_POWER:.35,ROT_SPEED:.20,LEAN_POWER:.15
   };
@@ -3378,7 +3443,7 @@ async function boot(systems){
       startDodge({dx:Math.sign(da.dx),dy:0});
       if(player.action&&player.action.type==='slip'){
         player.slipReadyAt=gameTime+player.action.duration+TUNING_INPUT.SLIP_COOLDOWN;inputDebug.slips++;logEvt('slip',{src:'thumb',dir:Math.sign(da.dx)});
-        for(const t of list){t.noPunch=true;resetThumbOrigin(t,now);}
+        for(const t of list){t.noPunchUntil=now+TUNING_INPUT.SLIP_NOPUNCH_MS;resetThumbOrigin(t,now);}
       }
       return;
     }
@@ -3388,7 +3453,7 @@ async function boot(systems){
       startDodge({dx:0,dy:-1});
       if(player.action&&player.action.type==='duck'){
         player.slipReadyAt=gameTime+player.action.duration+TUNING_INPUT.SLIP_COOLDOWN;inputDebug.ducks=(inputDebug.ducks||0)+1;logEvt('duck',{src:'thumb'});
-        for(const t of list){t.noPunch=true;resetThumbOrigin(t,now);}
+        for(const t of list){t.noPunchUntil=now+TUNING_INPUT.SLIP_NOPUNCH_MS;resetThumbOrigin(t,now);}
       }
       return;
     }
@@ -3466,6 +3531,18 @@ async function boot(systems){
   // v17 規則 8：拳種看「出拳前」拳套位置（取出拳時間窗開始那一刻的拇指位置換算）
   // 出拳起點＝甩之前拳套停的位置：拇指每次「停住或慢慢移」都更新 flickFrom，快甩那一段不更新
   function preFlickGuardN(t){return thumbGuardN(t,t.flickFrom||t.samples[0]);}
+  // v19：放開前 PUNCH_GRACE_MS 內，取位移最大的那個時間窗當這一拳（容許甩到底後停一下才抬手）。
+  function flickDelta(t,now){
+    const W=TUNING_INPUT.PUNCH_WINDOW_MS,G=TUNING_INPUT.PUNCH_GRACE_MS||0;
+    let best=windowDelta(t,now,W),bl=Math.hypot(best.dx,best.dy),end=now;
+    for(let i=t.samples.length-1;i>=0&&G>0;i--){
+      const e=t.samples[i];if(e.t<now-G)break;if(e.t>=now)continue;
+      const d=windowDelta({samples:t.samples.slice(0,i+1),cur:{x:e.x,y:e.y}},e.t,W),l=Math.hypot(d.dx,d.dy);
+      if(l>bl){bl=l;best=d;end=e.t;}
+    }
+    let a=t.samples[0];for(const q of t.samples){if(q.t<=end-W)a=q;else break;}
+    return {dx:best.dx,dy:best.dy,from:{x:a.x,y:a.y},lag:Math.round(now-end)};
+  }
   function classifyFlick(t,d,n0){
     const up=-d.dy,inward=t.hand==='L'?d.dx:-d.dx;
     // 中層（拳套放低）再往上甩＝上勾拳
@@ -3489,11 +3566,13 @@ async function boot(systems){
     if(event.type==='pointerup'&&!t.noPunch&&!(now<(t.noPunchUntil||0))){
       const lp=LP(event);
       if(Number.isFinite(lp.x)&&Number.isFinite(lp.y)){t.cur=lp;t.samples.push({t:now,x:lp.x,y:lp.y});}
-      const d=windowDelta(t,now,TUNING_INPUT.PUNCH_WINDOW_MS),dist=Math.hypot(d.dx,d.dy);
+      const d=flickDelta(t,now),dist=Math.hypot(d.dx,d.dy);
       inputDebug.ups++;inputDebug.lastDist=+dist.toFixed(2);
-      if(dist<TUNING_INPUT.PUNCH_MIN)logEvt('release_no_punch',{hand:t.hand,mm:+dist.toFixed(2)});
+      if(dist<TUNING_INPUT.PUNCH_MIN)logEvt('release_no_punch',{hand:t.hand,mm:+dist.toFixed(2),lag:d.lag,held:Math.round(now-t.downAt),n:t.samples.length,gaps:t.samples.slice(-6).map(q=>Math.round(now-q.t)).join('/')});
       if(dist>=TUNING_INPUT.PUNCH_MIN){
-        const n0=preFlickGuardN(t),type=classifyFlick(t,d,n0);
+        // v19：出拳前拳套位置＝最近 0.4 秒內拳套最低的地方。甩到底減速時 flickFrom 會被更新成終點（上勾拳被認成直拳）。
+        let n0=preFlickGuardN(t);for(const q of t.samples){const n=thumbGuardN(t,q);if(n.y<n0.y)n0=n;}
+        const type=classifyFlick(t,d,n0);
         if(!type){logEvt('release_no_punch',{hand:t.hand,mm:+dist.toFixed(2),why:'down'});}
         else if(!can(type)){logEvt('locked_punch',{kind:type});say('這一拳還沒學到',.8);releaseHand(t.hand);refreshThumbIntent();return;}
         else{
@@ -3515,11 +3594,11 @@ async function boot(systems){
   const tut={start:0,twoHold:0,walk:0,last:null,high:false,low:false,done:false,lastCount:0,prevDiff:'normal',advanceAt:0};
   function ev(type,f){let n=0;for(let i=tut.start;i<PLAY_LOG.length;i++){const e=PLAY_LOG[i];if(e.type===type&&(!f||f(e)))n++;}return n;}
   function doublePunches(){let n=0,prev=null;for(let i=tut.start;i<PLAY_LOG.length;i++){const e=PLAY_LOG[i];if(e.type!=='punch')continue;if(prev&&prev.hand!==e.hand&&e.t-prev.t<=.2){n++;prev=null;}else prev=e;}return n;}
-  function counterPunches(){let n=0,lastEvade=-9;for(let i=tut.start;i<PLAY_LOG.length;i++){const e=PLAY_LOG[i];if(e.type==='evaded')lastEvade=e.t;if(e.type==='punch'&&e.t-lastEvade<=1.2){n++;lastEvade=-9;}}return n;}
+  function counterPunches(){let n=0,lastEvade=-9;for(let i=tut.start;i<PLAY_LOG.length;i++){const e=PLAY_LOG[i];if(e.type==='evaded')lastEvade=e.t;if((e.type==='punch'||e.type==='clean_hit')&&e.t-lastEvade<=1.2){n++;lastEvade=-9;}}return n;}// v19：閃的同時就出手、閃過後才打中的也算（真人常常閃了立刻打，拳比「閃過」的判定還早出去）
   const SL_TOUCH=[['EDGE','邊緣不接受',0,8,.5,'mm'],['MIN_SEP','兩指最小間距',2,20,.5,'mm']];
-  const SL_PUNCH=[['PUNCH_MIN','出拳最低距離',1,12,.1,'mm'],['PUNCH_WINDOW_MS','判定時間窗',60,260,10,'ms'],['HITSTOP_MS','命中慢動作',0,160,5,'ms'],['PUNCH_TIME','出拳動作時間',.5,1.2,.05,'倍'],['HAPTIC','命中震動',0,1,1,''],['BUFFER_MS','輸入緩衝',0,300,10,'ms']];
+  const SL_PUNCH=[['PUNCH_MIN','出拳最低距離',1,12,.1,'mm'],['PUNCH_WINDOW_MS','判定時間窗',60,260,10,'ms'],['PUNCH_GRACE_MS','甩完可以停多久再放開',0,160,10,'ms'],['HITSTOP_MS','命中慢動作',0,160,5,'ms'],['PUNCH_TIME','出拳動作時間',.5,1.2,.05,'倍'],['HAPTIC','命中震動',0,1,1,''],['BUFFER_MS','輸入緩衝',0,300,10,'ms']];
   const SL_SLIP=[['SLIP_MIN','閃身最低距離',3,20,.5,'mm'],['FAST_WINDOW_MS','快滑時間窗',80,300,10,'ms'],['SETTLE_MS','站定時間',0,400,10,'ms'],['SETTLE_MAX','站定容許晃動',.3,4,.1,'mm']];
-  const SL_GYRO=[['GYRO_DEAD','死區',0,8,.5,'°'],['GYRO_PIVOT','身體轉軸長度（像從腰部彎）',7,90,1,'公分'],['GYRO_LEAN','頭部最大側移',0,30,1,'公分'],['GYRO_DUCK_MAX','頭部最大下沉',0,40,1,'公分'],['GYRO_SLIP_CM','側移多少算閃身',3,20,.5,'公分'],['GYRO_DUCK_CM','下沉多少算下潛',4,30,.5,'公分'],['GYRO_VIEW','畫面跟著手機轉',0,100,5,'%'],['GYRO_COOLDOWN','閃身冷卻',.2,1.5,.05,'秒']];
+  const SL_GYRO=[['GYRO_DRIFT_S','握姿自動回正（0＝關）',0,6,.5,'秒'],['GYRO_DEAD','死區',0,8,.5,'°'],['GYRO_PIVOT','身體轉軸長度（像從腰部彎）',7,90,1,'公分'],['GYRO_LEAN','頭部最大側移',0,30,1,'公分'],['GYRO_DUCK_MAX','頭部最大下沉',0,40,1,'公分'],['GYRO_SLIP_CM','側移多少算閃身',3,20,.5,'公分'],['GYRO_DUCK_CM','下沉多少算下潛',4,30,.5,'公分'],['GYRO_VIEW','畫面跟著手機轉',0,100,5,'%'],['GYRO_COOLDOWN','閃身冷卻',.2,1.5,.05,'秒']];
   // 解鎖順序：先守（不會被打爆）→ 出拳（三種）→ 擋下反擊（v18）→ 移動區 → 高低護架 → 閃身 → 下潛 → 閃過反擊 → 墊步 → 邊走邊打 → 實戰（v17 重寫走位、移動護架、整組移三課）
   // 對手 AI 跟著解鎖：先只出慢直拳 → 不出拳讓你練拳 → 慢直拳（閃身）→ 慢勾拳（下潛）→ 直拳＋勾拳（反擊）→ 實戰用一般難度
   const LESSONS=[
@@ -3669,7 +3748,7 @@ async function boot(systems){
   function lessonAttacks(){const L=currentLesson();return !!(L&&(L.ai||L.spar));}
   function tutorialDone(){if(/[?&]runtime-simulation=1/.test(location.search))return true;try{return localStorage.getItem('fight.tutorial.done')==='1';}catch(e){return false;}}
   // ---- 陀螺儀頭部（v12，實驗，預設關）：手機＝頭（手機 VR／magic window）。先校正，再玩；隨時可重新置中 ----
-  function gyroConfig(){return {deadDeg:TUNING_INPUT.GYRO_DEAD,pivotCm:TUNING_INPUT.GYRO_PIVOT,leanMaxCm:TUNING_INPUT.GYRO_LEAN,duckMaxCm:TUNING_INPUT.GYRO_DUCK_MAX,slipCm:TUNING_INPUT.GYRO_SLIP_CM,duckCm:TUNING_INPUT.GYRO_DUCK_CM,fwdMaxCm:TUNING_INPUT.GYRO_FWD_MAX,duckRate:TUNING_INPUT.GYRO_DUCK_RATE,viewPct:TUNING_INPUT.GYRO_VIEW,invertRoll:!!TUNING_INPUT.GYRO_INVERT,invertPitch:!!TUNING_INPUT.GYRO_PITCH_INVERT};}
+  function gyroConfig(){return {deadDeg:TUNING_INPUT.GYRO_DEAD,pivotCm:TUNING_INPUT.GYRO_PIVOT,leanMaxCm:TUNING_INPUT.GYRO_LEAN,duckMaxCm:TUNING_INPUT.GYRO_DUCK_MAX,slipCm:TUNING_INPUT.GYRO_SLIP_CM,duckCm:TUNING_INPUT.GYRO_DUCK_CM,fwdMaxCm:TUNING_INPUT.GYRO_FWD_MAX,duckRate:TUNING_INPUT.GYRO_DUCK_RATE,driftSec:TUNING_INPUT.GYRO_DRIFT_S,viewPct:TUNING_INPUT.GYRO_VIEW,invertRoll:!!TUNING_INPUT.GYRO_INVERT,invertPitch:!!TUNING_INPUT.GYRO_PITCH_INVERT};}
   function gyroEffAngle(){const a=screen.orientation&&Number.isFinite(screen.orientation.angle)?screen.orientation.angle:(Number(window.orientation)||0);return effectiveScreenAngle(a,document.documentElement.classList.contains('rot'));}
   function resetGyroPose(){gyroPose={lateral:0,forward:0,drop:0,viewRoll:0,viewPitch:0};gyroRateHist.length=0;gyroAngles={rollRight:0,pitchDown:0,yaw:0};}
   function recenterGyro(){gyroState=recenterGyroHead(gyroState);resetGyroPose();if(isCalibrated(gyroState))logEvt('gyro_recenter',{src:gyroState.source});}
@@ -3938,7 +4017,7 @@ async function boot(systems){
     return {ok:true,reason:''};
   }
   const FS_HELP={
-    iphone:'iPhone 無法網頁全螢幕（Safari 只讓影片全螢幕）。請橫拿手機，往上滑一下讓網址列縮小；或在 Safari 用「分享 → 加入主畫面」再從主畫面開。',
+    iphone:'iPhone 無法網頁全螢幕（Safari 只讓影片全螢幕）。請橫拿手機，往上滑一下讓網址列縮小；最好的做法：在 Safari 按「分享 → 加入主畫面」，之後從主畫面的 Fight 圖示開，就沒有網址列。',
     embedded:'這個頁面嵌在 Claude 的視窗裡，外框沒有允許全螢幕。請橫拿手機玩；網址列會縮小。',
     disabled:'這個瀏覽器關掉了全螢幕。請橫拿手機玩，網址列會縮小。',
     'no-api':'這個瀏覽器沒有全螢幕功能。請橫拿手機玩，網址列會縮小。'
@@ -3960,7 +4039,7 @@ async function boot(systems){
   });
   document.addEventListener('fullscreenchange',refreshFsButton);
   document.addEventListener('webkitfullscreenchange',refreshFsButton);
-  function logPayload(){return JSON.stringify({version:'fight-playlog-1',savedAt:new Date().toISOString(),difficulty:DIFF_KEY,stage:STAGE,lab:LAB.on?LAB.item:null,viewport:{w:VW(),h:VH(),dpr:window.devicePixelRatio||1},settings:TUNING_INPUT,counters:inputDebug,events:PLAY_LOG});}
+  function logPayload(){return JSON.stringify({version:'fight-playlog-1',savedAt:new Date().toISOString(),difficulty:DIFF_KEY,stage:STAGE,lab:LAB.on?LAB.item:null,viewport:{w:VW(),h:VH(),dpr:window.devicePixelRatio||1},device:{ua:navigator.userAgent,touch:navigator.maxTouchPoints||0,vibrateApi:hapticSupported,ios:IS_IOS,standalone:!!(navigator.standalone||(window.matchMedia&&window.matchMedia('(display-mode: standalone),(display-mode: fullscreen)').matches)),rot:document.documentElement.classList.contains('rot'),fps:Math.round(autoQ.fps),autoQuality:autoQ.step,ui:getComputedStyle(document.documentElement).getPropertyValue('--ui').trim()},settings:TUNING_INPUT,counters:inputDebug,events:PLAY_LOG});}
   // 下載透過平台的 downloads 能力（網頁本身不能直接下載）；不可用時隱藏按鈕，改用「複製紀錄」
   let downloadsApi=null;
   (async()=>{try{downloadsApi=window.claude&&window.claude.use?await window.claude.use('downloads'):null;}catch(e){downloadsApi=null;}if(!downloadsApi)document.getElementById('labDownload').hidden=true;})();
@@ -3992,7 +4071,7 @@ async function boot(systems){
       camera.aspect=VW()/VH();
       camera.updateProjectionMatrix();
       const caps={LOW:1.0,MID:1.25,HIGH:1.5};
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,caps[qualityTier]||1.15));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,caps[qualityTier]||1.15)*AUTO_DPR[autoQ.step]);
       renderer.setSize(VW(),VH(),false);
       resizeRenderPipelines();
       updateOrientationGuidance();
@@ -4116,6 +4195,9 @@ async function boot(systems){
           };
         },
         debugGyroEff:function(){return gyroEffAngle();},
+        // 真人模擬評測用：只讀狀態，不改遊戲
+        debugHuman:function(){const L=LAB.on?currentLesson():null;return {t:gameTime,es:enemy.state,et:enemy.stateTimer,side:enemy.attackSide,kind:enemy.attackType,feint:!!enemy.feinting,resolved:!!enemy.attackResolved,hold:tutHold?{need:tutHold.need,dir:tutHold.dir}:null,slow:LAB.on&&gameTime<tutSlowUntil,open:openCueOn,act:player.action?player.action.type:null,lesson:L?L.id:null,goal:L?Math.floor(Number(L.goal())||0):0,need:L?L.need:0,hp:player.hp,ehp:enemy.hp,started:gameStarted,ended:gameEnded,gyro:TUNING_INPUT.GYRO_ON&&isCalibrated(gyroState)?1:0,lat:gyroPose.lateral,drop:gyroPose.drop,nEv:PLAY_LOG.length};},
+        debugEvents:function(i){return PLAY_LOG.slice(i).map(function(e){return {type:e.type,lag:e.lag,held:e.held,n:e.n,gaps:e.gaps,kind:e.kind,dir:e.dir,src:e.src,hand:e.hand,mm:e.mm,why:e.why,dodge:e.dodge,zone:e.zone,counter:e.counter,ok:e.ok,need:e.need,did:e.did};});},
         // v15 S2：強制對手出某一拳；量出拳手肘角、兩膝角、拳套與玩家頭的位置（對手本地座標）
         debugForceAttack:function(type,side,noGuardStop){window.__forceAttack=type?{type,side:side||1}:null;window.__noGuardStop=!!(type&&noGuardStop);},
         debugImpactPose:function(){return enemy.lastImpactPose||null;},

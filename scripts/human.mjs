@@ -1,0 +1,267 @@
+// 真人模擬評測（Human-model playtest）
+// 用「有誤差的人」而不是「精準的機器人」去操作：反應時間、兩手不同步、滑動距離與方向不準、放開晚、手抖、握姿漂移。
+// 量的是：人想做的動作，遊戲有沒有認成那個動作；教學課過不過得去；對打贏不贏得了。
+// 用法：node scripts/human.mjs <novice|average|skilled> <gestures|gyro|lessons|match> [次數] [選項]
+// 這是模型，不是真人：誤差參數是依一般動作控制常識設的（見 PROFILES），只能找出「容錯太窄」的設計，不能取代真機試玩。
+import http from "node:http";import { readFile, stat } from "node:fs/promises";import path from "node:path";import { fileURLToPath } from "node:url";import { chromium } from "playwright";
+const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
+const WHO=process.argv[2]||"average",SUITE=process.argv[3]||"gestures",N=Number(process.argv[4]||20),OPT=process.argv[5]||"";
+const W=844,H=390,MM=1/0.159;
+const PROFILES={
+  // rt=[中位數毫秒, 對數標準差]；其餘 [平均, 標準差]
+  novice: {name:"新手",rt:[420,.28],read:900,async:45,flickAmp:[11,3.5],flickDur:[190,50],liftDelay:[35,45],dirErr:14,swipeAmp:[13,4],swipeDur:[260,60],wrongDir:.12,tilt:[13,4],tiltDur:[380,90],tiltHold:[600,200],duckTilt:[19,4],wander:2.2,timing:.14,posNoise:4,between:[260,80],tremor:.25},
+  average:{name:"普通",rt:[330,.22],read:600,async:30,flickAmp:[13,3],flickDur:[150,35],liftDelay:[10,30],dirErr:10,swipeAmp:[15,3.5],swipeDur:[220,45],wrongDir:.05,tilt:[16,3.5],tiltDur:[300,60],tiltHold:[450,150],duckTilt:[22,4],wander:1.6,timing:.10,posNoise:3,between:[200,60],tremor:.18},
+  skilled:{name:"熟練",rt:[260,.18],read:400,async:18,flickAmp:[15,3],flickDur:[120,25],liftDelay:[-15,20],dirErr:7,swipeAmp:[17,3],swipeDur:[180,30],wrongDir:.02,tilt:[18,3],tiltDur:[240,40],tiltHold:[350,100],duckTilt:[25,4],wander:1.2,timing:.06,posNoise:2,between:[150,40],tremor:.12}
+};
+const P=PROFILES[WHO];if(!P){console.error("unknown profile");process.exit(2);}
+let seed=(Number(process.env.SEED)||12345)^(WHO.length*7919)^(SUITE.length*104729);
+const rnd=()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;};
+const gauss=()=>{let u=0,v=0;while(!u)u=rnd();while(!v)v=rnd();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);};
+const nv=([m,s],lo=-1e9,hi=1e9)=>Math.min(hi,Math.max(lo,m+s*gauss()));
+const rt=()=>P.rt[0]*Math.exp(P.rt[1]*gauss());
+const sleep=ms=>new Promise(r=>setTimeout(r,Math.max(0,ms)));
+const mj=t=>t<=0?0:t>=1?1:t*t*t*(10-15*t+6*t*t);
+
+const MIME={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8"};
+const server=http.createServer(async(req,res)=>{try{const pn=decodeURIComponent(new URL(req.url,"http://127.0.0.1").pathname);const t=path.resolve(ROOT,"."+pn);const info=await stat(t),f=info.isDirectory()?path.join(t,"index.html"):t;res.writeHead(200,{"content-type":MIME[path.extname(f)]||"application/octet-stream","cache-control":"no-store"});res.end(await readFile(f));}catch{res.writeHead(404).end("nf");}});
+await new Promise(r=>server.listen(0,"127.0.0.1",r));
+const browser=await chromium.launch({args:["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader","--ignore-gpu-blocklist"]});
+
+async function session(diff,settings){
+  const ctx=await browser.newContext({viewport:{width:W,height:H},hasTouch:true,isMobile:true,deviceScaleFactor:1});
+  const page=await ctx.newPage();const errors=[];page.on("pageerror",e=>errors.push(e.message));
+  await page.addInitScript(()=>{window.__buzz=[];navigator.vibrate=function(p){window.__buzz.push(p);return true;};});
+  if(settings)await page.addInitScript(v=>{try{localStorage.setItem("fight.settings.v1",v);}catch(e){}},JSON.stringify(settings));
+  if(process.env.THREE_LOCAL_DIR)await page.route("https://cdn.jsdelivr.net/npm/three@0.180.0/**",r=>{const u=new URL(r.request().url());r.fulfill({path:path.join(process.env.THREE_LOCAL_DIR,u.pathname.replace("/npm/three@0.180.0","")),contentType:"application/javascript"});});
+  await page.goto("http://127.0.0.1:"+server.address().port+"/index.html?runtime-simulation=1&diff="+diff);
+  await page.waitForFunction(()=>!!window.__fightRuntime,null,{timeout:30000});
+  const cdp=await ctx.newCDPSession(page);
+  // ---- 手指 ----
+  const down=new Map();let edgeExits=0;
+  const pt=(id,p)=>({x:p.x,y:p.y,id,radiusX:6,radiusY:6,force:.5});
+  const pts=()=>[...down].map(([id,p])=>pt(id,p));
+  const HOME={L:{x:W*.17,y:H*.72},R:{x:W*.83,y:H*.72}},FID={L:1,R:2};let gen=10;
+  const hand={L:null,R:null};// 目前這隻手用的觸控 id
+  async function press(h){if(hand[h]!=null)return;const id=gen++;hand[h]=id;down.set(id,{x:HOME[h].x+gauss()*P.posNoise*MM*.5,y:HOME[h].y+gauss()*P.posNoise*MM*.5});await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:pts()});}
+  async function lift(h){const id=hand[h];if(id==null)return;const p=down.get(id);down.delete(id);hand[h]=null;await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[pt(id,p)]});}
+  async function liftAll(){await lift("L");await lift("R");}
+  // tracks: [{h,dx,dy(毫米),t0,dur,liftAt,curv}]；同一個迴圈裡同時動，約 60Hz
+  async function animate(tracks,total){
+    for(const tr of tracks){const p=down.get(hand[tr.h]);tr.x0=p.x;tr.y0=p.y;tr.id=hand[tr.h];tr.len=Math.hypot(tr.dx,tr.dy)||1;}
+    const T0=performance.now();
+    for(;;){
+      const t=performance.now()-T0;const lifts=[];
+      for(const tr of tracks){
+        if(tr.lifted)continue;
+        const k=mj((t-tr.t0)/tr.dur),c=(tr.curv||0)*Math.sin(Math.PI*k)*tr.len;
+        const nx=-tr.dy/tr.len,ny=tr.dx/tr.len;
+        down.set(tr.id,{x:tr.x0+(tr.dx*k+nx*c+gauss()*P.tremor)*MM,y:tr.y0+(tr.dy*k+ny*c+gauss()*P.tremor)*MM});
+        const q=down.get(tr.id);
+        if((tr.liftAt!=null&&t>=tr.liftAt)||q.y>H-1||q.y<1||q.x<1||q.x>W-1){if(tr.liftAt==null||t<tr.liftAt)edgeExits++;lifts.push(tr);}
+      }
+      if(down.size)await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:pts()});
+      for(const tr of lifts){tr.lifted=true;await lift(tr.h);}
+      if(t>=total)break;
+      await sleep(11);
+    }
+  }
+  const inward=h=>h==="L"?1:-1;
+  // 甩出去放開。theta：0＝正上方，90＝往畫面中間。拇指往上甩會自然往內偏一點（繞著拇指根部畫弧）
+  async function flick(h,theta){
+    await press(h);
+    const amp=nv(P.flickAmp,4,26),dur=nv(P.flickDur,70,400),th=(theta+8+gauss()*P.dirErr)*Math.PI/180;
+    const dx=inward(h)*Math.sin(th)*amp,dy=-Math.cos(th)*amp;
+    const liftAt=Math.max(dur*.55,dur+nv(P.liftDelay));
+    await animate([{h,dx,dy,t0:0,dur,liftAt,curv:gauss()*.06}],liftAt+5);
+    return {amp:+amp.toFixed(1),dur:Math.round(dur),lift:Math.round(liftAt-dur)};
+  }
+  // 兩指同步滑（不放開）。ux,uy：方向（畫面座標，右＝+x，下＝+y）
+  async function swipe2(ux,uy){
+    await press("L");await press("R");
+    const off=gauss()*P.async,tracks=[];let total=0;
+    for(const h of ["L","R"]){
+      const amp=nv(P.swipeAmp,5,28),dur=nv(P.swipeDur,90,500),e=gauss()*P.dirErr*Math.PI/180,c=Math.cos(e),s=Math.sin(e);
+      const t0=h==="L"?Math.max(0,off):Math.max(0,-off);
+      tracks.push({h,dx:(ux*c-uy*s)*amp,dy:(ux*s+uy*c)*amp,t0,dur,curv:gauss()*.05});total=Math.max(total,t0+dur);
+    }
+    await animate(tracks,total+20);
+    return {async:Math.round(off),amp:tracks.map(t=>+Math.hypot(t.dx,t.dy).toFixed(1)),dur:tracks.map(t=>Math.round(t.dur))};
+  }
+  // 拇指慢慢回到原位（人會自然把手指挪回舒服的位置）
+  async function rehome(ms){
+    const tracks=[];for(const h of ["L","R"]){if(hand[h]==null)continue;const p=down.get(hand[h]);tracks.push({h,dx:(HOME[h].x-p.x)/MM,dy:(HOME[h].y-p.y)/MM,t0:0,dur:ms});}
+    if(tracks.length)await animate(tracks,ms+10);
+  }
+  async function dragLow(h){await press(h);const d=nv([9.5,2.5],5,18);await animate([{h,dx:gauss()*1.5,dy:d,t0:0,dur:nv([320,60],180,600)}],340);return d;}
+  // ---- 手機姿態（陀螺儀）：頁面內 60Hz 持續送 deviceorientation，含握姿晃動 ----
+  async function gyroOn(){
+    await page.evaluate(()=>{for(const C of [window.DeviceMotionEvent,window.DeviceOrientationEvent])if(C)C.requestPermission=async()=>"granted";});
+    await page.evaluate(async(wander)=>{
+      const g=await import("/src/systems/sys-01-input/gyro-head.js");const D=Math.PI/180,qN=g.quatFromDeviceOrientation(0,70,0);
+      const mj=t=>t<=0?0:t>=1?1:t*t*t*(10-15*t+6*t*t);const gs=()=>{let u=0,v=0;while(!u)u=Math.random();while(!v)v=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);};
+      const hd=window.__hand={roll:0,pitch:0,wr:0,wp:0,wander,bias:0,traj:null,
+        tilt(r,p,dur){hd.traj={t0:performance.now(),dur,r0:hd.roll,p0:hd.pitch,r1:r,p1:p};}};
+      setInterval(()=>{
+        const now=performance.now(),tr=hd.traj;
+        if(tr){const k=mj((now-tr.t0)/tr.dur);hd.roll=tr.r0+(tr.r1-tr.r0)*k;hd.pitch=tr.p0+(tr.p1-tr.p0)*k;if(k>=1)hd.traj=null;}
+        hd.wr+=-hd.wr*.04+gs()*hd.wander*.28;hd.wp+=-hd.wp*.04+gs()*hd.wander*.28;// 緩慢晃動（OU 過程，穩態標準差≈wander）
+        const eff=window.__fightRuntime.debugGyroEff(),a=-eff*D;
+        let q=g.quatMul(qN,g.quatFromAxisAngle(0,0,1,-(hd.roll+hd.bias+hd.wr)*D));q=g.quatMul(q,g.quatFromAxisAngle(Math.cos(a),Math.sin(a),0,-(hd.pitch+hd.wp)*D));
+        const o=g.deviceOrientationFromQuat(q);window.dispatchEvent(new DeviceOrientationEvent("deviceorientation",{alpha:o.alpha,beta:o.beta,gamma:o.gamma}));
+      },16);
+    },0);// 校正時先不晃（人會照指示拿穩）
+    await page.click("#gyroMenuBtn");await sleep(1500);
+    await page.evaluate(()=>window.__hand.tilt(11,0,300));await sleep(500);await page.evaluate(()=>window.__hand.tilt(0,0,300));await sleep(500);
+    await page.click("#gyroCalDone").catch(()=>{});await sleep(150);
+    await page.evaluate(w=>{window.__hand.wander=w;},P.wander);
+  }
+  const tiltTo=(r,p,dur)=>page.evaluate(([r,p,dur])=>window.__hand.tilt(r,p,dur),[r,p,dur]);
+  async function gyroSlip(dir){const a=nv(P.tilt,5,35),dur=nv(P.tiltDur,140,700);await tiltTo(dir*a,0,dur);await sleep(dur+nv(P.tiltHold,100,1500));const back=nv([420,80],200,800);await tiltTo(gauss()*1.5,0,back);await sleep(back);return {deg:+a.toFixed(1),dur:Math.round(dur)};}
+  async function gyroDuck(){const a=nv(P.duckTilt,8,40),dur=nv(P.tiltDur,140,700)*.9;await tiltTo(gauss()*2,a,dur);await sleep(dur+nv(P.tiltHold,100,1500));const back=nv([420,80],200,800);await tiltTo(gauss()*1.5,0,back);await sleep(back);return {deg:+a.toFixed(1),dur:Math.round(dur),rate:Math.round(a/dur*1000)};}
+  const animate1=(h,dx,dy,dur)=>animate([{h,dx,dy,t0:0,dur}],dur+10);
+  const animate2=(dx,dy,dur)=>animate(["L","R"].filter(x=>hand[x]!=null).map(x=>({h:x,dx,dy,t0:0,dur})),dur+10);
+  const st=()=>page.evaluate(()=>window.__fightRuntime.debugHuman());
+  const events=i=>page.evaluate(i=>window.__fightRuntime.debugEvents(i),i);
+  const fps=()=>page.evaluate(()=>JSON.parse(window.__fightLab.logPayload()).device.fps);
+  return {ctx,page,cdp,errors,press,lift,liftAll,animate1,animate2,edge:()=>edgeExits,flick,swipe2,rehome,dragLow,gyroOn,gyroSlip,gyroDuck,tiltTo,st,events,fps,hand};
+}
+const out={who:P.name,suite:SUITE};
+const pct=(a,b)=>b?Math.round(100*a/b):0;
+
+// ===== 一、手勢辨識率：人想做 X，遊戲認成什麼 =====
+async function suiteGestures(gyro){
+  const S=await session("easy");
+  if(gyro)await S.gyroOn();
+  await S.page.click("#startBtn");await sleep(700);
+  await S.page.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(true);window.__fightRuntime.debugPlace(1.7);});
+  const res={};
+  const classify=ev=>{const a=[];for(const e of ev){if(e.type==="punch")a.push(e.kind+":"+e.hand);else if(e.type==="slip")a.push("slip:"+(e.dir>0?"R":"L")+":"+e.src);else if(e.type==="duck")a.push("duck:"+(e.src||"thumb"));else if(e.type==="release_no_punch")a.push("nopunch"+(e.why?":"+e.why:"")+"("+e.mm+")");else if(e.type==="move_enter")a.push("move");else if(e.type==="step")a.push("step");}return a;};
+  async function trial(name,want,fn){
+    if(process.env.ONLY&&!new RegExp(process.env.ONLY).test(name))return;
+    const r=res[name]=res[name]||{n:0,ok:0,wrong:0,none:0,extra:0,fails:{}};
+    await S.press("L");await S.press("R");await S.rehome(200);await sleep(450+rnd()*250);
+    await S.page.evaluate(()=>window.__fightRuntime.debugKeep());
+    const i0=(await S.st()).nEv;const info=await fn();await sleep(650);
+    const got=classify(await S.events(i0));
+    const hit=got.filter(g=>want(g)).length,other=got.filter(g=>!want(g)&&!g.startsWith("nopunch")).length;
+    r.n++;
+    if(hit>=1&&other===0)r.ok++;else if(hit>=1){r.ok++;r.extra++;}else if(other>0)r.wrong++;else r.none++;
+    if(!(hit>=1&&other===0)){const k=got.join("+")||"(沒反應)";r.fails[k]=(r.fails[k]||0)+1;}
+    if(process.env.HDEBUG)console.error((hit>=1&&other===0?"OK   ":"FAIL ")+name+" "+JSON.stringify(info)+" => "+got.join("+"));
+    await S.rehome(250);await sleep(nv(P.between,60,900));
+    return info;
+  }
+  if(!gyro){
+    for(let i=0;i<N;i++){
+      const h=i%2?"L":"R";
+      await trial("直拳（往上甩放開）",g=>g==="jab:"+h,()=>S.flick(h,0));
+      await trial("勾拳（往中間甩放開）",g=>g==="hook:"+h,()=>S.flick(h,90));
+      await trial("上勾拳（先放低再往上甩）",g=>g==="upper:"+h,async()=>{await S.dragLow(h);await sleep(nv([260,80],80,700));return S.flick(h,0);});
+      const d=i%2?1:-1;
+      await trial("拇指閃身（兩指同步橫滑）",g=>g==="slip:"+(d>0?"R":"L")+":thumb",async()=>{const x=await S.swipe2(d,0);await sleep(nv([300,100],80,900));return x;});
+      await trial("拇指下潛（兩指同步下滑）",g=>g.startsWith("duck"),async()=>{await S.animate2(0,-H*.10/MM,400);await sleep(500);const x=await S.swipe2(0,1);await sleep(nv([300,100],80,900));return x;});
+      await trial("放開拇指（不想出拳）",g=>false,async()=>{await S.lift(h);});
+      await trial("挪一下拳套再放開（不想出拳）",g=>false,async()=>{const a=rnd()*Math.PI*2,d=nv([8,2],4,14);await S.press(h);await S.animate1(h,Math.cos(a)*d,-Math.abs(Math.sin(a))*d,nv([380,80],220,700));await sleep(nv([260,120],90,900));await S.lift(h);});
+    }
+    for(const k of ["放開拇指（不想出拳）","挪一下拳套再放開（不想出拳）"]){const r=res[k];r.ok=r.none;r.none=0;}// 這一項「沒反應」才是對的
+  }else{
+    for(let i=0;i<N;i++){
+      const d=i%2?1:-1,h=i%2?"L":"R";
+      await trial("歪手機閃身",g=>g==="slip:"+(d>0?"R":"L")+":gyro",()=>S.gyroSlip(d));
+      await trial("手機往前倒下潛",g=>g==="duck:gyro",()=>S.gyroDuck());
+      await trial("直拳（陀螺儀開著）",g=>g==="jab:"+h,()=>S.flick(h,0));
+    }
+    // 只是拿著不動 20 秒（手自然晃）：不該閃身
+    {const i0=(await S.st()).nEv;await S.press("L");await S.press("R");await sleep(20000);const got=classify(await S.events(i0)).filter(g=>/slip|duck/.test(g));res["拿著不動 20 秒（誤觸發次數）"]={n:1,falseTriggers:got.length,what:got.slice(0,6)};}
+    // 玩一陣子後握姿慢慢歪掉 8 度（人不會一直維持校正時的角度）：之後往兩邊閃還靈不靈
+    {await S.page.evaluate(()=>{const h=window.__hand;const t0=performance.now();const id=setInterval(()=>{const k=Math.min(1,(performance.now()-t0)/3000);h.bias=8*k;if(k>=1)clearInterval(id);},50);});
+     const i0=(await S.st()).nEv;await sleep(4000);const drift=classify(await S.events(i0)).filter(g=>/slip|duck/.test(g));
+     const lat=(await S.st()).lat;
+     for(let i=0;i<Math.max(6,N>>1);i++){const d=i%2?1:-1;await trial("握姿歪掉 8° 後：歪手機閃身"+(d>0?"（往歪的那邊）":"（往另一邊）"),g=>g==="slip:"+(d>0?"R":"L")+":gyro",()=>S.gyroSlip(d));}
+     res["握姿慢慢歪掉 8°（過程誤觸發／之後頭偏離）"]={n:1,falseTriggers:drift.length,headOffsetCm:Math.round(lat*100)};}
+  }
+  out.fps=await S.fps();out.errors=S.errors.slice(0,3);out.edgeExits=S.edge();out.gestures=res;await S.ctx.close();
+}
+
+// ===== 二、教學課：照畫面指示做，過不過得去 =====
+async function runLesson(id,gyro,maxMs){
+  const S=await session("easy");if(gyro)await S.gyroOn();
+  await S.page.evaluate(()=>{document.getElementById("overlay").style.display="flex";window.__fightLab.startTutorial();});await sleep(400);
+  await S.page.evaluate(id=>window.__fightLab.selectLabItem(id),id);await sleep(500+P.read);
+  const i0=(await S.st()).nEv,T0=Date.now();let lastAttackT=-1,plan=null,first=true,passed=false,tries=0,wrongDir=0;
+  await S.press("L");await S.press("R");
+  const dodge=async(need,dir)=>{
+    tries++;let d=dir;if(need==="slip"&&rnd()<P.wrongDir){d=-dir;wrongDir++;}
+    if(gyro){if(need==="slip")await S.gyroSlip(d);else await S.gyroDuck();}
+    else{await S.press("L");await S.press("R");if(need==="slip")await S.swipe2(d,0);else{await S.animate2(0,-H*.10/MM,300);await sleep(250);await S.swipe2(0,1);}}
+  };
+  const punch=async()=>{const h=rnd()<.5?"L":"R";await S.flick(h,0);await sleep(nv(P.between,60,900)*.6);await S.press(h);};
+  while(Date.now()-T0<maxMs){
+    const s=await S.st();
+    if(s.lesson!==id){passed=true;break;}
+    const need=id==="duck"?"duck":id==="counter"?(s.kind==="hook"?"duck":"slip"):"slip",dir=-Math.sign(s.side||1);
+    if(id==="blockhit"){
+      await S.press("L");await S.press("R");
+      if(s.open){await sleep(rt());const h=rnd()<.5?"L":"R";await S.flick(h,0);await sleep(nv(P.between,60,900));await S.press(h);}
+      await sleep(16);continue;
+    }
+    if(s.hold){// 停格：畫面寫著要做什麼，讀完再做
+      await sleep(rt()+(first?P.read:P.read*.3));first=false;await dodge(s.hold.need,s.hold.dir);
+      if(id==="counter"){await sleep(rt()*.6);await punch();}
+      if(!gyro){await sleep(nv([350,120],100,1200));await S.rehome(nv([450,100],250,900));}
+      plan=null;lastAttackT=s.t;await sleep(30);continue;
+    }
+    if(s.es==="windup"&&!s.feint&&!s.resolved){
+      if(!plan||plan.key!==Math.round((s.t+s.et)*20)){plan={key:Math.round((s.t+s.et)*20),seen:Date.now(),rt:rt(),at:Math.max(.06,.30+gauss()*P.timing),done:false,slowSeen:0};}
+      if(s.slow&&!plan.slowSeen)plan.slowSeen=Date.now();
+      const ready=Date.now()>=plan.seen+plan.rt;
+      const go=!plan.done&&ready&&((plan.slowSeen&&Date.now()>=plan.slowSeen+plan.rt*.8)||s.et<=plan.at);
+      if(go){plan.done=true;await dodge(need,dir);
+        if(id==="counter"){await sleep(rt()*.6);await punch();}
+        if(!gyro){await sleep(nv([350,120],100,1200));await S.rehome(nv([450,100],250,900));}}
+    }
+    await sleep(14);
+  }
+  const ev=await S.events(i0),c=t=>ev.filter(e=>e.type===t).length;
+  if(process.env.HDEBUG)console.error(id+(gyro?":gyro ":":thumb ")+ev.filter(e=>!/parry_window|tut_|enemy_attack|body_power/.test(e.type)).map(e=>e.type+(e.kind?":"+e.kind:"")+(e.mm?"("+e.mm+")":"")+(e.why?":"+e.why:"")).join(" "));
+  const r={passed,sec:Math.round((Date.now()-T0)/100)/10,attacks:c("enemy_attack"),tries,recognized:ev.filter(e=>e.type==="slip"||e.type==="duck").length,evaded:c("evaded"),hit:c("hit_taken"),blocked:c("blocked")+c("arm_block"),wrongDir,holdsOk:ev.filter(e=>e.type==="tut_hold_done"&&e.ok).length,holdsBad:ev.filter(e=>e.type==="tut_hold_done"&&!e.ok).length,fps:await S.fps(),errors:S.errors.slice(0,2)};
+  await S.ctx.close();return r;
+}
+async function suiteLessons(){
+  const list=(OPT||"slip:thumb,slip:gyro,duck:thumb,duck:gyro,counter:gyro,blockhit:thumb").split(",");out.lessons={};
+  for(const item of list){const [id,mode]=item.split(":");const runs=[];for(let k=0;k<N;k++)runs.push(await runLesson(id,mode==="gyro",75000));
+    out.lessons[item]={pass:runs.filter(r=>r.passed).length+"/"+runs.length,runs};}
+}
+
+// ===== 三、對打：擋下 → 看到破綻 → 反擊（有反應時間與失誤） =====
+async function suiteMatch(){
+  out.matches=[];
+  for(const diff of (OPT||"easy,normal").split(","))for(let k=0;k<N;k++){
+    const S=await session(diff);await S.page.click("#startBtn");await sleep(600);const T0=Date.now();let lastOpen=false;
+    await S.press("L");await S.press("R");
+    for(;;){
+      const s=await S.st();if(s.ended||Date.now()-T0>90000)break;
+      await S.press("L");await S.press("R");
+      if(s.open&&!lastOpen){
+        await sleep(rt());const n=2+(rnd()<.5?1:0);let h=rnd()<.5?"L":"R";
+        for(let j=0;j<n;j++){const s2=await S.st();if(!s2.open&&j>0)break;await S.flick(h,0);await sleep(nv(P.between,60,900)*.5);h=h==="L"?"R":"L";}
+        await sleep(nv(P.between,60,900)*.5);
+      }
+      lastOpen=s.open;await sleep(16);
+    }
+    await sleep(2300);
+    const s=await S.st(),ev=await S.events(0),c=t=>ev.filter(e=>e.type===t).length;
+    const card=await S.page.evaluate(()=>{const c=document.getElementById("card");const g=/評價 ([SABCD])/.exec(c.textContent);return {title:(c.querySelector("h1")||{}).textContent||"",grade:g?g[1]:""};});
+    out.matches.push({diff,result:card.title,grade:card.grade,sec:Math.round((Date.now()-T0)/1000),hp:Math.round(s.hp),ehp:Math.round(s.ehp),punches:c("punch"),noPunch:c("release_no_punch"),landed:c("clean_hit"),enemyBlock:c("enemy_block"),taken:c("hit_taken"),openings:c("opening"),fps:await S.fps(),errors:S.errors.slice(0,2)});
+    await S.ctx.close();
+  }
+}
+try{
+  if(SUITE==="gestures")await suiteGestures(false);
+  else if(SUITE==="gyro")await suiteGestures(true);
+  else if(SUITE==="lessons")await suiteLessons();
+  else if(SUITE==="match")await suiteMatch();
+}catch(e){out.fatal=String(e&&e.stack||e).slice(0,400);}
+if(out.gestures)for(const [k,r] of Object.entries(out.gestures))if(r.ok!=null)r.rate=pct(r.ok,r.n)+"%";
+console.log(JSON.stringify(out));
+await browser.close();server.close();

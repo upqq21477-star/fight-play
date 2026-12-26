@@ -330,7 +330,7 @@ html.rot #card{max-height:none!important}
     <p><b>打法：</b>對手護架舉著時，拳會被他的手臂擋掉。①擋下他的拳（或歪手機閃過）→ 出現「破綻！」→ 出拳，可以連打幾拳。②一直打他的護架，藍色護架條歸零會「破防」。閃過或招架後的第一拳傷害最高。</p>
     <p>把對手生命打到 0 即 K.O. 獲勝；75 秒到時比生命值。</p>
     <p id="diffHelp"></p>
-    <p id="footerNote">版本 v19（擋下或閃過對手的拳→出現「破綻！」→反擊才打得進去；連打護架會破防；命中有震動、慢動作、特效；出拳、閃身、下潛的判定放寬，甩完停一下再放開也算；各種螢幕尺寸自動調整）。原型畫面與數值皆為簡化版本。沒有模擬真實人體肌肉或完整剛體物理。</p>
+    <p id="footerNote">版本 v20（擋下或閃過對手的拳→出現「破綻！」→反擊才打得進去；連打護架會破防；命中有震動、慢動作、特效；甩完停一下再放開也算出拳；各種螢幕尺寸自動調整。移動區、閃身、陀螺儀照企劃書原設定）。原型畫面與數值皆為簡化版本。沒有模擬真實人體肌肉或完整剛體物理。</p>
   </div>
 </div>
 <div id="webglError"></div>
@@ -3291,9 +3291,9 @@ async function boot(systems){
   // 距離單位＝毫米（以 1 CSS px ≈ 0.159 mm 換算，手機瀏覽器 CSS px 約等於 Android dp【推測】）
   const TUNING_INPUT={
     EDGE:2.5,MIN_SEP:5,
-    PUNCH_WINDOW_MS:140,PUNCH_MIN:3.6,PUNCH_GRACE_MS:120,SLIP_NOPUNCH_MS:250,
+    PUNCH_WINDOW_MS:140,PUNCH_MIN:3.6,PUNCH_GRACE_MS:120,
     MOVE_RADIUS:8,MOVE_DEAD:.18,MOVE_COS:.6,
-    FAST_WINDOW_MS:200,SLIP_MIN:6.5,STEP_MIN:6.2,DUCK_MIN:6.5,SETTLE_MS:200,SETTLE_MAX:1.8,
+    FAST_WINDOW_MS:160,SLIP_MIN:8,STEP_MIN:6.2,DUCK_MIN:7.4,SETTLE_MS:200,SETTLE_MAX:1.2,
     STAMINA_SCALE:.04,
     SLIP_COOLDOWN:.30,STEP_COOLDOWN:.6,STEP_TIME:.18,STEP_SPEED:2.6,STEP_COST:4,
     GUARD_RANGE:.22,GUARD_MINCUT:1.5,GUARD_BETA:6,
@@ -3302,11 +3302,11 @@ async function boot(systems){
     // 移動區＝畫面水平 MZ_X0～MZ_X1、最下面 MZ_H；MZ_SLOW＝區上緣／剛推的速度；MZ_BOTH＝兩指都在區內加成；拳套放低 MZ_DROP_MIN～MAX、往外 MZ_OUT
     MZ_X0:.30,MZ_X1:.70,MZ_H:.25,MZ_SLOW:.35,MZ_BOTH:1.25,MZ_DROP_MIN:.06,MZ_DROP_MAX:.30,MZ_OUT:.10,MZ_GYRO_MS:200,MZ_SPEED_BY:0,FLICK_REST_MMS:30,
     HITSTOP_MS:70,BUFFER_MS:150,PARRY_MS:150,PARRY_COOLDOWN:.4,
-    // v18：PUNCH_TIME＝出拳動作時間倍率（越小越快）；HAPTIC＝命中震動（1 開 0 關）；MZ_ENTER_MMS＝拇指慢於這個速度滑進移動區才變搖桿（快甩經過不算）
-    PUNCH_TIME:.75,HAPTIC:1,MZ_ENTER_MMS:120,PARRY_STILL:3,
+    // v18：PUNCH_TIME＝出拳動作時間倍率（越小越快）；HAPTIC＝命中震動（1 開 0 關）
+    PUNCH_TIME:.75,HAPTIC:1,PARRY_STILL:3,
     // v16：陀螺儀預設開（使用者 2026-11-29：閃身、下潛、前傾都用陀螺儀）；雲端模擬沒有感測器，維持關
-    GYRO_ON:/[?&]runtime-simulation=1/.test(location.search)?0:1,GYRO_INVERT:0,GYRO_PITCH_INVERT:0,GYRO_DRIFT_S:4,GYRO_DEAD:2,GYRO_PIVOT:55,GYRO_LEAN:18,GYRO_DUCK_MAX:25,GYRO_SLIP_CM:7,GYRO_DUCK_CM:10,GYRO_VIEW:100,GYRO_COOLDOWN:.5,
-    GYRO_FWD_MAX:15,GYRO_DUCK_RATE:55,
+    GYRO_ON:/[?&]runtime-simulation=1/.test(location.search)?0:1,GYRO_INVERT:0,GYRO_PITCH_INVERT:0,GYRO_DRIFT_S:0,GYRO_DEAD:2,GYRO_PIVOT:55,GYRO_LEAN:18,GYRO_DUCK_MAX:25,GYRO_SLIP_CM:9,GYRO_DUCK_CM:12,GYRO_VIEW:100,GYRO_COOLDOWN:.5,
+    GYRO_FWD_MAX:15,GYRO_DUCK_RATE:80,
     // v16：傾斜／旋轉帶動出拳（往出拳方向轉得越快，拳越重、越快）；前傾讓直拳多一點力
     ROT_FULL:150,ROT_POWER:.35,ROT_SPEED:.20,LEAN_POWER:.15
   };
@@ -3443,7 +3443,7 @@ async function boot(systems){
       startDodge({dx:Math.sign(da.dx),dy:0});
       if(player.action&&player.action.type==='slip'){
         player.slipReadyAt=gameTime+player.action.duration+TUNING_INPUT.SLIP_COOLDOWN;inputDebug.slips++;logEvt('slip',{src:'thumb',dir:Math.sign(da.dx)});
-        for(const t of list){t.noPunchUntil=now+TUNING_INPUT.SLIP_NOPUNCH_MS;resetThumbOrigin(t,now);}
+        for(const t of list){t.noPunch=true;resetThumbOrigin(t,now);}
       }
       return;
     }
@@ -3453,7 +3453,7 @@ async function boot(systems){
       startDodge({dx:0,dy:-1});
       if(player.action&&player.action.type==='duck'){
         player.slipReadyAt=gameTime+player.action.duration+TUNING_INPUT.SLIP_COOLDOWN;inputDebug.ducks=(inputDebug.ducks||0)+1;logEvt('duck',{src:'thumb'});
-        for(const t of list){t.noPunchUntil=now+TUNING_INPUT.SLIP_NOPUNCH_MS;resetThumbOrigin(t,now);}
+        for(const t of list){t.noPunch=true;resetThumbOrigin(t,now);}
       }
       return;
     }
@@ -3522,8 +3522,7 @@ async function boot(systems){
     t.samples.push({t:now,x:t.cur.x,y:t.cur.y});
     while(t.samples.length>2&&t.samples[0].t<now-400)t.samples.shift();
     // v17 規則 4、6：滑進移動區＝搖桿，一直到手指離開螢幕才結束（滑出區外也繼續走）
-    // v18：快甩經過移動區（例如勾拳往內甩）不算進入；慢下來（低於 MZ_ENTER_MMS）才變搖桿
-    if(!t.move&&can('walk')&&inMoveZone(t.cur)&&moveSpeedMm<TUNING_INPUT.MZ_ENTER_MMS)enterMove(t,now);
+    if(!t.move&&can('walk')&&inMoveZone(t.cur))enterMove(t,now);
     detectBodyGesture(now);
     refreshThumbIntent();
   }

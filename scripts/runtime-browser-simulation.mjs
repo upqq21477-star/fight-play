@@ -204,7 +204,7 @@ try{
   const slid=await page.evaluate(()=>{const i=document.querySelector('#labSliders input[data-key="SLIP_MIN"]');i.value="12";i.dispatchEvent(new Event('input'));return {v:window.__fightLab.TUNING_INPUT.SLIP_MIN,saved:JSON.parse(localStorage.getItem('fight.settings.v1')||'{}').SLIP_MIN};});
   check("調控條即時生效並存成設定",slid.v===12&&slid.saved===12);
   await page.evaluate(()=>document.getElementById('labReset').click());
-  check("恢復預設",await page.evaluate(()=>window.__fightLab.TUNING_INPUT.SLIP_MIN===6.5));// v19：預設 8 → 6.5（真人模擬評測）
+  check("恢復預設",await page.evaluate(()=>window.__fightLab.TUNING_INPUT.SLIP_MIN===8));
   check("閃身課已解鎖閃身、還沒有下潛",await page.evaluate(()=>{const c=window.__fightLab.can;return c('slip')&&c('walk')&&!c('duck');}));
   let cue=false;for(let k=0;k<25&&!cue;k++){await page.waitForTimeout(200);cue=await page.evaluate(()=>!document.getElementById('enemyCue').hidden);}
   check("閃身課：對手出拳時標出出拳的手",cue);
@@ -332,7 +332,7 @@ try{
   const gy1=(await page.evaluate(()=>window.__fightRuntime.snapshot())).gyro;
   const cam1=await page.evaluate(()=>window.__fightRuntime.debugPose().cam);
   console.log("INFO  gyro lean "+JSON.stringify({roll:+gy1.roll.toFixed(1),lateralCm:+(gy1.lateral*100).toFixed(1),viewRollDeg:+(gy1.viewRoll/D).toFixed(1),slips:gy1.slips,camShift:+V(cam0,cam1).toFixed(3)}));
-  check("手機慢慢往右歪 8°＝頭往右移（連續）、畫面同步轉 8°（地平線保持水平）、還不到閃身",gy1.lateral>.03&&gy1.slips===0&&gy1.viewRoll/D<-6.5&&gy1.viewRoll/D>-8.6&&V(cam0,cam1)>.02);// v19：握姿自動回正會吃掉一點慢慢歪的角度
+  check("手機慢慢往右歪 8°＝頭往右移（連續）、畫面同步轉 8°（地平線保持水平）、還不到閃身",gy1.lateral>.03&&gy1.slips===0&&Math.abs(gy1.viewRoll/D+8)<.6&&V(cam0,cam1)>.02);
   await sendOri(8,16,120);await page.waitForTimeout(80);
   const g2=await page.evaluate(()=>window.__fightRuntime.snapshot());
   check("頭部側移超過門檻＝閃身一次（不用快速轉）",g2.gyro.slips===1&&g2.playerAction==="slip");
@@ -569,16 +569,17 @@ try{
     await p3.waitForTimeout(50);await tp("touchEnd",[[640,240,2]]);await p3.waitForTimeout(300);
     e1=await evs(i0);
     check("v19：放低後往上甩、停一下才放開＝上勾拳",e1.some(e=>e.type==='punch'&&e.kind==='upper'));
-    // ③ 拇指閃身後不用放開重按，直接甩就能反擊；閃身那一滑本身不會變成出拳
+    // （拇指備援閃身後放開不出拳＝FS-12 規則 6，已由前面「閃身後放開不會變成雙拳」檢查）
+    // ③ DEC-0020／FS-03 規則 1：滑進移動區就變搖桿（快滑進去也算），中心＝滑進去那一點
     await p3.waitForTimeout(900);i0=await nEv();
-    await tp("touchStart",[[200,280,3]]);await tp("touchStart",[[200,280,3],[640,280,4]]);await p3.waitForTimeout(500);
-    for(let i=1;i<=5;i++){await tp("touchMove",[[200+i*16,280,3],[640+i*16,280,4]]);await p3.waitForTimeout(16);}
-    await p3.waitForTimeout(420);
-    for(let i=1;i<=4;i++){await tp("touchMove",[[280,280,3],[720,280-i*20,4]]);await p3.waitForTimeout(16);}
-    await tp("touchEnd",[[720,200,4]]);await p3.waitForTimeout(300);await tp("touchEnd",[[280,280,3]]);await p3.waitForTimeout(200);
+    await tp("touchStart",[[250,250,5]]);await p3.waitForTimeout(200);
+    for(let i=1;i<=5;i++){await tp("touchMove",[[250+i*20,250+i*18,5]]);await p3.waitForTimeout(16);}
+    await p3.waitForTimeout(60);
+    const mz=await p3.evaluate(()=>window.__fightRuntime.snapshot().input);
     e1=await evs(i0);
-    console.log("INFO  v19 slip-counter "+JSON.stringify(e1.filter(e=>/slip|punch/.test(e.type)).map(e=>e.type+(e.kind?':'+e.kind:''))));
-    check("v19：拇指閃身後直接甩＝出拳（不用先放開再按）",e1.some(e=>e.type==='slip')&&e1.filter(e=>e.type==='punch').length===1);
+    await tp("touchEnd",[[350,340,5]]);await p3.waitForTimeout(200);
+    console.log("INFO  v20 fast slide into move zone "+JSON.stringify(e1.map(e=>e.type)));
+    check("v20：快滑進移動區也立刻變搖桿（DEC-0020）",e1.some(e=>e.type==='move_zone'));
     await p3.close();
   }
   check("沒有頁面錯誤",errors.length===0);

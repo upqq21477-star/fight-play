@@ -611,6 +611,25 @@ try{
     let brk=0;for(let k=0;k<12&&!brk;k++){await p2.evaluate(k=>window.__fightRuntime.debugPunch(k%2?'L':'R','jab'),k);await p2.waitForTimeout(750);await p2.evaluate(()=>window.__fightRuntime.debugKeep());brk=await ev2('guard_break');}
     console.log("INFO  v18 guard break "+JSON.stringify({brk,blocks:await ev2('enemy_block')}));
     check("v18：連打對手護架會破防",brk>=1);
+    // ===== v23：擊倒讀秒、對手 =====
+    {
+      const hs2=()=>p2.evaluate(()=>window.__fightRuntime.debugHuman());
+      const waitUp=async()=>{for(let k=0;k<80;k++){await p2.waitForTimeout(100);if(!(await hs2()).kd)return true;}return false;};
+      const k1=await p2.evaluate(()=>window.__fightRuntime.debugKnock('enemy'));await p2.waitForTimeout(1500);
+      const mid=await hs2(),cue=await p2.evaluate(()=>{const c=document.getElementById('kdCue');return {shown:!c.hidden,num:c.querySelector('b').textContent};});
+      const up1=await waitUp(),a1=await hs2();
+      console.log("INFO  v23 knockdown "+JSON.stringify({k1,kd:mid.kd,cue,up1,hpE:a1.hpE,es:a1.es,kdE:a1.kdE}));
+      check("v23：對手倒地＝讀秒（畫面出現數字），不是直接結束",k1&&mid.kd==='enemy'&&cue.shown&&Number(cue.num)>=1&&!mid.ended);
+      check("v23：對手讀秒後站起來，生命回到 65、回到護架",up1&&a1.hpE===65&&a1.es==='guard'&&a1.kdE===1);
+      const k2=await p2.evaluate(()=>window.__fightRuntime.debugKnock('player'));const up2=await waitUp(),a2=await hs2();
+      check("v23：你被擊倒也會讀秒後站起來，生命回到 60",k2&&up2&&a2.hpP===60&&a2.kdP===1&&!a2.ended);
+      await p2.evaluate(()=>window.__fightRuntime.debugKnock('enemy'));await waitUp();
+      const k3=await p2.evaluate(()=>window.__fightRuntime.debugKnock('enemy'));
+      check("v23：同一場第 3 次倒地不再讀秒（直接 K.O.）",k3===false&&(await hs2()).kdE===2);
+      const tabs=await p2.evaluate(()=>[...document.querySelectorAll('#oppTabs .oppTab')].map(b=>({k:b.dataset.opp,dis:b.disabled,sel:b.classList.contains('selected')})));
+      console.log("INFO  v23 opponents "+JSON.stringify(tabs));
+      check("v23：三個對手，第一次玩只開放第一個（其他要打贏才解鎖）",tabs.length===3&&tabs[0].sel&&!tabs[0].dis&&tabs[1].dis&&tabs[2].dis);
+    }
     await p2.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(false);window.__fightRuntime.finishRound();});await p2.waitForTimeout(2200);
     const card=await p2.evaluate(()=>document.getElementById('card').textContent);
     check("v18：結算卡有評價、命中率、最高連擊",/評價 [SABCD]/.test(card)&&/命中 \d+／出拳 \d+/.test(card)&&/最高連擊/.test(card));

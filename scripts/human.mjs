@@ -33,7 +33,7 @@ async function session(diff,settings){
   await page.addInitScript(()=>{window.__buzz=[];navigator.vibrate=function(p){window.__buzz.push(p);return true;};});
   if(settings)await page.addInitScript(v=>{try{localStorage.setItem("fight.settings.v1",v);}catch(e){}},JSON.stringify(settings));
   if(process.env.THREE_LOCAL_DIR)await page.route("https://cdn.jsdelivr.net/npm/three@0.180.0/**",r=>{const u=new URL(r.request().url());r.fulfill({path:path.join(process.env.THREE_LOCAL_DIR,u.pathname.replace("/npm/three@0.180.0","")),contentType:"application/javascript"});});
-  await page.goto("http://127.0.0.1:"+server.address().port+"/index.html?runtime-simulation=1&diff="+diff);
+  await page.goto("http://127.0.0.1:"+server.address().port+"/index.html?runtime-simulation=1&diff="+diff+(process.env.OPP?"&opp="+process.env.OPP:""));
   await page.waitForFunction(()=>!!window.__fightRuntime,null,{timeout:30000});
   const cdp=await ctx.newCDPSession(page);
   // ---- 手指 ----
@@ -299,7 +299,8 @@ async function suiteMatch(){
       for(let j=0;j<n;j++){const s2=await S.st();if(!s2.open&&j>0)break;await S.flick(h,0);await sleep(nv(P.between,60,900)*.5);h=h==="L"?"R":"L";}
       await S.press("L");await S.press("R");};
     for(;;){
-      const s=await S.st();if(s.ended||Date.now()-T0>90000)break;
+      const s=await S.st();if(s.ended||Date.now()-T0>150000)break;
+      if(s.kd){lastOpen=false;plan=null;await sleep(120);continue;}
       await S.press("L");await S.press("R");
       if(strat==="dodge"&&s.es==="windup"&&!s.resolved){
         // 看到起手 → 反應時間 → 歪手機（假動作人分不出來，照樣會閃）；勾拳往下躲，其他往出拳手的另一邊閃
@@ -323,7 +324,7 @@ async function suiteMatch(){
     await sleep(2300);
     const s=await S.st(),ev=await S.events(0),c=t=>ev.filter(e=>e.type===t).length;
     const card=await S.page.evaluate(()=>{const c=document.getElementById("card");const g=/評價 ([SABCD])/.exec(c.textContent);return {title:(c.querySelector("h1")||{}).textContent||"",grade:g?g[1]:""};});
-    out.matches.push({diff,strat,result:card.title,grade:card.grade,sec:Math.round((Date.now()-T0)/1000),hp:Math.round(s.hp),ehp:Math.round(s.ehp),dodges,evaded:c("evaded"),blocked:c("player_block")+c("arm_block"),punches:c("punch"),noPunch:c("release_no_punch"),landed:c("clean_hit"),enemyBlock:c("enemy_block"),taken:c("hit_taken"),openings:c("opening"),fps:await S.fps(),errors:S.errors.slice(0,2)});
+    out.matches.push({diff,strat,opp:s.opp,kd:s.kdE,kdTaken:s.kdP,late:ev.filter(e=>e.type==="evaded"&&e.late).length,leads:ev.filter(e=>e.type==="evaded").map(e=>e.lead),result:card.title,grade:card.grade,sec:Math.round((Date.now()-T0)/1000),hp:Math.round(s.hp),ehp:Math.round(s.ehp),dodges,evaded:c("evaded"),blocked:c("player_block")+c("arm_block"),punches:c("punch"),noPunch:c("release_no_punch"),landed:c("clean_hit"),enemyBlock:c("enemy_block"),taken:c("hit_taken"),openings:c("opening"),fps:await S.fps(),errors:S.errors.slice(0,2)});
     await S.ctx.close();
   }
 }

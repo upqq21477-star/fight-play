@@ -255,9 +255,9 @@ async function runLesson(id,gyro,maxMs){
       if(id==="inner"){await S.flick("R",0);await sleep(nv(P.between,60,900));}
       await S.rehome(nv([380,80],220,700));await sleep(250);continue;
     }
-    if(id==="blockhit"){
+    if(id==="break"){// 破防：連打他的護架，他出拳時按著擋
       await S.press("L");await S.press("R");
-      if(s.open){await sleep(rt());const h=rnd()<.5?"L":"R";await S.flick(h,0);await sleep(nv(P.between,60,900));await S.press(h);}
+      if(s.es!=="windup"&&s.es!=="active"){const h=tries++%2?"L":"R";await S.flick(h,0);await sleep(nv(P.between,60,900)*.5);await S.press(h);}
       await sleep(16);continue;
     }
     if(s.hold){// 停格：畫面寫著要做什麼，讀完再做
@@ -283,31 +283,47 @@ async function runLesson(id,gyro,maxMs){
   await S.ctx.close();return r;
 }
 async function suiteLessons(){
-  const list=(OPT||"slip:thumb,slip:gyro,duck:thumb,duck:gyro,counter:gyro,blockhit:thumb,walk:thumb,inner:thumb").split(",");out.lessons={};
+  const list=(OPT||"slip:thumb,slip:gyro,duck:thumb,duck:gyro,counter:gyro,break:thumb,walk:thumb,inner:thumb").split(",");out.lessons={};
   for(const item of list){const [id,mode]=item.split(":");const runs=[];for(let k=0;k<N;k++)runs.push(await runLesson(id,mode==="gyro",75000));
     out.lessons[item]={pass:runs.filter(r=>r.passed).length+"/"+runs.length,runs};}
 }
 
 // ===== 三、對打：擋下 → 看到破綻 → 反擊（有反應時間與失誤） =====
 async function suiteMatch(){
-  out.matches=[];
+  out.matches=[];const strat=process.env.STRAT||"dodge";out.strategy=strat;
   for(const diff of (OPT||"easy,normal").split(","))for(let k=0;k<N;k++){
-    const S=await session(diff);await S.page.click("#startBtn");await sleep(600);const T0=Date.now();let lastOpen=false;
+    const S=await session(diff);if(strat==="dodge")await S.gyroOn();
+    await S.page.click("#startBtn");await sleep(600);const T0=Date.now();let lastOpen=false,plan=null,dodges=0;
     await S.press("L");await S.press("R");
+    const combo=async()=>{const n=2+(rnd()<.5?1:0);let h=rnd()<.5?"L":"R";
+      for(let j=0;j<n;j++){const s2=await S.st();if(!s2.open&&j>0)break;await S.flick(h,0);await sleep(nv(P.between,60,900)*.5);h=h==="L"?"R":"L";}
+      await S.press("L");await S.press("R");};
     for(;;){
       const s=await S.st();if(s.ended||Date.now()-T0>90000)break;
       await S.press("L");await S.press("R");
-      if(s.open&&!lastOpen){
-        await sleep(rt());const n=2+(rnd()<.5?1:0);let h=rnd()<.5?"L":"R";
-        for(let j=0;j<n;j++){const s2=await S.st();if(!s2.open&&j>0)break;await S.flick(h,0);await sleep(nv(P.between,60,900)*.5);h=h==="L"?"R":"L";}
-        await sleep(nv(P.between,60,900)*.5);
+      if(strat==="dodge"&&s.es==="windup"&&!s.resolved){
+        // 看到起手 → 反應時間 → 歪手機（假動作人分不出來，照樣會閃）；勾拳往下躲，其他往出拳手的另一邊閃
+        const key=Math.round((s.t+s.et)*20);
+        if(!plan||plan.key!==key)plan={key,seen:Date.now(),rt:rt(),at:Math.max(.06,.30+gauss()*P.timing),done:false};
+        if(!plan.done&&Date.now()>=plan.seen+plan.rt&&s.et<=plan.at){
+          plan.done=true;dodges++;
+          const duck=s.kind==="hook",dur=nv(P.tiltDur,140,700);let d=-Math.sign(s.side||1);if(!duck&&rnd()<P.wrongDir)d=-d;
+          if(duck)await S.tiltTo(gauss()*2,nv(P.duckTilt,8,40),dur*.9);else await S.tiltTo(d*nv(P.tilt,5,35),0,dur);
+          await sleep(dur);
+          // 身體還歪著，拇指就可以出拳：等破綻出現（最多 0.7 秒）
+          const t1=Date.now();let hit=false;
+          while(Date.now()-t1<700){const s2=await S.st();if(s2.open){await sleep(rt()*.5);await combo();hit=true;break;}await sleep(16);}
+          const back=nv([420,80],200,800);await S.tiltTo(gauss()*1.5,0,back);await sleep(back);
+          lastOpen=true;continue;
+        }
       }
+      if(s.open&&!lastOpen){await sleep(rt());await combo();await sleep(nv(P.between,60,900)*.5);}
       lastOpen=s.open;await sleep(16);
     }
     await sleep(2300);
     const s=await S.st(),ev=await S.events(0),c=t=>ev.filter(e=>e.type===t).length;
     const card=await S.page.evaluate(()=>{const c=document.getElementById("card");const g=/評價 ([SABCD])/.exec(c.textContent);return {title:(c.querySelector("h1")||{}).textContent||"",grade:g?g[1]:""};});
-    out.matches.push({diff,result:card.title,grade:card.grade,sec:Math.round((Date.now()-T0)/1000),hp:Math.round(s.hp),ehp:Math.round(s.ehp),punches:c("punch"),noPunch:c("release_no_punch"),landed:c("clean_hit"),enemyBlock:c("enemy_block"),taken:c("hit_taken"),openings:c("opening"),fps:await S.fps(),errors:S.errors.slice(0,2)});
+    out.matches.push({diff,strat,result:card.title,grade:card.grade,sec:Math.round((Date.now()-T0)/1000),hp:Math.round(s.hp),ehp:Math.round(s.ehp),dodges,evaded:c("evaded"),blocked:c("player_block")+c("arm_block"),punches:c("punch"),noPunch:c("release_no_punch"),landed:c("clean_hit"),enemyBlock:c("enemy_block"),taken:c("hit_taken"),openings:c("opening"),fps:await S.fps(),errors:S.errors.slice(0,2)});
     await S.ctx.close();
   }
 }

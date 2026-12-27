@@ -319,7 +319,7 @@ html.rot #card{max-height:none!important}
   <div id="stageTabs" role="tablist"><button type="button" class="stageTab" id="labBtn">新手教學</button><span id="diffTabs" style="display:flex;gap:6px;margin-left:10px"><button type="button" class="diffTab" data-diff="easy">簡單</button><button type="button" class="diffTab selected" data-diff="normal">一般</button><button type="button" class="diffTab" data-diff="hard">困難</button><button type="button" class="diffTab" data-diff="hell">地獄</button></span></div>
   <div id="card">
     <h1>FIGHT <span style="color:#d7a64e">/ 0.1</span></h1>
-    <p id="howWin" style="margin:0 0 8px;color:#ffe27a"><b>怎麼贏：</b>按住拇指擋下對手的拳 → 他頭上出現「破綻！」→ 這時快甩出拳才打得進去。</p>
+    <p id="howWin" style="margin:0 0 8px;color:#ffe27a"><b>怎麼贏：</b>歪手機閃過對手的拳 → 他頭上出現「破綻！」→ 這時快甩出拳才打得進去。按住拇指擋只會少受傷，擋不出破綻。</p>
     <button id="startBtn">開始對打</button>
     <button id="skipTutBtn" type="button" hidden>跳過教學，直接對打</button>
     <button id="gyroMenuBtn" type="button">陀螺儀身體（實驗）：關</button>
@@ -327,10 +327,10 @@ html.rot #card{max-height:none!important}
     <p>第一人稱手機拳擊原型。這一版只測兩個人能否形成可理解的攻防循環：讀招、切入、出拳、閃避、格擋與恢復。</p>
     <p>橫拿手機，兩根拇指放在螢幕左右兩邊。左拇指管左手，右拇指管右手。</p>
     <p id="stageHelp"></p>
-    <p><b>打法：</b>對手護架舉著時，拳會被他的手臂擋掉。①擋下他的拳（或歪手機閃過）→ 出現「破綻！」→ 出拳，可以連打幾拳。②一直打他的護架，藍色護架條歸零會「破防」。閃過或招架後的第一拳傷害最高。</p>
+    <p><b>打法：</b>對手護架舉著時，拳會被他的手臂擋掉。①讓他打空：歪手機閃過，或往後走讓他搆不到 → 出現「破綻！」→ 出拳，可以連打幾拳。②他的拳快碰到時才按下拇指＝招架，也有破綻。③一直打他的護架，藍色護架條歸零會「破防」。按住擋只是少受傷，不會有破綻。閃過或招架後的第一拳傷害最高。</p>
     <p>把對手生命打到 0 即 K.O. 獲勝；75 秒到時比生命值。</p>
     <p id="diffHelp"></p>
-    <p id="footerNote">版本 v21（走路改成兩指一起往同方向拖：慢走；兩指都滑進下方中間：快走，滑出去就回護架，不再鎖住。閃身、下潛照舊靠歪手機）。原型畫面與數值皆為簡化版本。沒有模擬真實人體肌肉或完整剛體物理。</p>
+    <p id="footerNote">版本 v22（擋下只會少受傷，不再有破綻；要閃過、招架、讓他打空或破防才打得進去。走路：兩指一起往同方向拖）。原型畫面與數值皆為簡化版本。沒有模擬真實人體肌肉或完整剛體物理。</p>
   </div>
 </div>
 <div id="webglError"></div>
@@ -1064,8 +1064,9 @@ async function boot(systems){
     const a=pp.L.clone().multiplyScalar((1-t)*(1-t)),b=pp.C.clone().multiplyScalar(2*(1-t)*t),c=pp.E.clone().multiplyScalar(t*t);
     return a.add(b).add(c);
   }
-  // v18 破綻：對手的拳被擋下／閃過／招架／打空後（還沒收回來）、失衡時、護架被打破時，手臂放下來，拳打得進去。
-  // 他的拳打中你的時候不算破綻（要先防住才有反擊機會）；連擊中間、假動作也不算。
+  // 破綻：對手的拳被閃過／招架／打空後（還沒收回來）、失衡時、護架被打破時，手臂放下來，拳打得進去。
+  // v22：被「擋下」不算破綻——現實裡擋住只是少受傷，他照樣收拳回護架；讓他打空（閃、退出距離）他才會收不回來。
+  // 他的拳打中你的時候不算破綻；連擊中間、假動作也不算。
   // 你正在出拳時碰巧用手臂擋到的不算（noOpen）：要先防住、再出手。
   function enemyOpen(){
     if(enemy.state==='ko')return false;
@@ -1749,7 +1750,7 @@ async function boot(systems){
   }
   // 護架耐久：打在對手護架上的拳會累積；歸零＝破防（手臂被打開一段時間）。只在他架著的時候算，他出拳中不算。
   function damageEnemyGuard(action){
-    if(LAB.on||enemy.state!=='guard'||enemy.hp<=0)return;
+    if((LAB.on&&(currentLesson()||{}).id!=='break')||enemy.state!=='guard'||enemy.hp<=0)return; // 教學裡只有「破防」那一課會破防
     const g=({jab:14,hook:20,upper:24,liver:22,spiral:24}[action.type]||14)*(DIFF.guardK||1);
     enemy.guardHp=Math.max(0,(enemy.guardHp===undefined?100:enemy.guardHp)-g);enemy.guardHitAt=gameTime;
     if(enemy.guardHp<=0)breakEnemyGuard();
@@ -1876,7 +1877,7 @@ async function boot(systems){
   // windup＝起手時間；預兆（起手到打中）＝windup＋0.08。punish＝recover＋cooldown。
   const DIFFICULTY={
     easy:  {name:'簡單',windup:{jab:.92,hook:1.07,body:1.02},recover:.85,cooldown:.65,comboMax:1,delayP:0,  delay:0,  feint:0,  block:0,  punishWhiff:0,  dmg:.70,slow:.60,pattern:true,comboCap:4,guardK:1.4,breakTime:1.7,armor:false,
-            help:'直拳預兆約 1.0 秒、固定輪替出拳、不主動擋。按住拇指擋下他的拳，看到「破綻！」再打，一次最多連 4 拳。'},
+            help:'直拳預兆約 1.0 秒、固定輪替出拳、不主動擋。歪手機閃過他的拳，看到「破綻！」再打，一次最多連 4 拳。來不及閃就按住擋（少受傷）。'},
     normal:{name:'一般',windup:{jab:.72,hook:.87,body:.80},  recover:.65,cooldown:.55,comboMax:2,delayP:0,  delay:0,  feint:0,  block:.20,punishWhiff:.25,dmg:1,  slow:.50,comboCap:3,guardK:1,breakTime:1.4,armor:false,
             help:'直拳預兆約 0.8 秒、偶爾兩連擊、偶爾擋拳。破綻時間較短，一次最多連 3 拳。'},
     hard:  {name:'困難',windup:{jab:.57,hook:.72,body:.66},  recover:.55,cooldown:.40,comboMax:3,delayP:.20,delay:.10,feint:.10,block:.40,punishWhiff:.50,dmg:1,  slow:.35,comboCap:3,guardK:.8,breakTime:1.2,armor:true,
@@ -2428,7 +2429,7 @@ async function boot(systems){
       return;
     }
     if(defenseDecision?.type==='BLOCKED'&&player.stamina>6&&!dodge.collided){
-      enemy.attackResolved=true;if(player.handActions.L||player.handActions.R)enemy.noOpen=true;
+      enemy.attackResolved=true;if(!TUNING_INPUT.BLOCK_OPEN||player.handActions.L||player.handActions.R)enemy.noOpen=true; // v22：擋下只是少受傷，不給破綻
       const staminaCost=10,chipDamage=Math.max(0,Math.round(faceDamage*.10));
       const position=physicalIntercept.position;
       const contactTime=defenseContactFact.contactTime;
@@ -2443,7 +2444,7 @@ async function boot(systems){
       return;
     }
     if(defenseDecision?.type==='BLOCKED'){
-      enemy.attackResolved=true;if(player.handActions.L||player.handActions.R)enemy.noOpen=true;
+      enemy.attackResolved=true;if(!TUNING_INPUT.BLOCK_OPEN||player.handActions.L||player.handActions.R)enemy.noOpen=true; // v22：擋下只是少受傷，不給破綻
       const contactTime=defenseContactFact.contactTime;
       const position=physicalIntercept.position;
       const contactId=defenseContactFact.contactId;
@@ -2488,7 +2489,7 @@ async function boot(systems){
       return;
     }
     if(isGuarding()&&player.stamina>5&&!dodge.collided){
-      enemy.attackResolved=true;if(player.handActions.L||player.handActions.R)enemy.noOpen=true;
+      enemy.attackResolved=true;if(!TUNING_INPUT.BLOCK_OPEN||player.handActions.L||player.handActions.R)enemy.noOpen=true; // v22：擋下只是少受傷，不給破綻
       const automatic=!handPointerStates.L&&!handPointerStates.R&&!player.handActions.L&&!player.handActions.R&&!player.guard;
       const staminaCost=automatic?7:12;
       // 護架高低有意義：手抬高擋頭、放低擋身體；擋錯位置漏更多傷害
@@ -3307,6 +3308,8 @@ async function boot(systems){
     PUNCH_TIME:.75,HAPTIC:1,PARRY_STILL:3,
     // v21 走路：兩指一起往同方向拖＝慢走（各指至少 WALK_EACH、平均至少 WALK_MIN 毫米，維持 WALK_HOLD_MS 才起步，快甩不算；往回拉到最遠處的 WALK_BACK 成就停）；
     // 兩指都在移動區＝快走；任一指滑出移動區超過 MZ_EXIT_MM 就回護架（0＝放開才結束）；WALK_GLOVE 1＝走路時拳套照樣跟拇指
+    // v22 擋下給不給破綻：0＝不給（只有閃過、招架、他打空、破防才有破綻）；1＝v18～v21 的舊規則
+    BLOCK_OPEN:0,
     WALK_EACH:2,WALK_MIN:3.5,WALK_HOLD_MS:120,WALK_BACK:.5,WALK_GLOVE:1,MZ_EXIT_MM:10,MZ_ANCHOR_MS:300,
     // v16：陀螺儀預設開（使用者 2026-11-29：閃身、下潛、前傾都用陀螺儀）；雲端模擬沒有感測器，維持關
     GYRO_ON:/[?&]runtime-simulation=1/.test(location.search)?0:1,GYRO_INVERT:0,GYRO_PITCH_INVERT:0,GYRO_DRIFT_S:0,GYRO_DEAD:2,GYRO_PIVOT:55,GYRO_LEAN:18,GYRO_DUCK_MAX:25,GYRO_SLIP_CM:9,GYRO_DUCK_CM:12,GYRO_VIEW:100,GYRO_COOLDOWN:.5,
@@ -3681,7 +3684,7 @@ async function boot(systems){
   const SL_PUNCH=[['PUNCH_MIN','出拳最低距離',1,12,.1,'mm'],['PUNCH_WINDOW_MS','判定時間窗',60,260,10,'ms'],['PUNCH_GRACE_MS','甩完可以停多久再放開',0,160,10,'ms'],['HITSTOP_MS','命中慢動作',0,160,5,'ms'],['PUNCH_TIME','出拳動作時間',.5,1.2,.05,'倍'],['HAPTIC','命中震動',0,1,1,''],['BUFFER_MS','輸入緩衝',0,300,10,'ms']];
   const SL_SLIP=[['SLIP_MIN','閃身最低距離',3,20,.5,'mm'],['FAST_WINDOW_MS','快滑時間窗',80,300,10,'ms'],['SETTLE_MS','站定時間',0,400,10,'ms'],['SETTLE_MAX','站定容許晃動',.3,4,.1,'mm']];
   const SL_GYRO=[['GYRO_DRIFT_S','握姿自動回正（0＝關）',0,6,.5,'秒'],['GYRO_DEAD','死區',0,8,.5,'°'],['GYRO_PIVOT','身體轉軸長度（像從腰部彎）',7,90,1,'公分'],['GYRO_LEAN','頭部最大側移',0,30,1,'公分'],['GYRO_DUCK_MAX','頭部最大下沉',0,40,1,'公分'],['GYRO_SLIP_CM','側移多少算閃身',3,20,.5,'公分'],['GYRO_DUCK_CM','下沉多少算下潛',4,30,.5,'公分'],['GYRO_VIEW','畫面跟著手機轉',0,100,5,'%'],['GYRO_COOLDOWN','閃身冷卻',.2,1.5,.05,'秒']];
-  // 解鎖順序：先守（不會被打爆）→ 出拳（三種）→ 擋下反擊（v18）→ 走位（v21）→ 高低護架 → 閃身 → 下潛 → 閃過反擊 → 墊步 → 邊走邊打 → 實戰（v17 重寫走位、移動護架、整組移三課）
+  // 解鎖順序：先守（不會被打爆）→ 出拳（三種）→ 破防（v22，原「擋下反擊」）→ 走位（v21）→ 高低護架 → 閃身 → 下潛 → 閃過反擊 → 墊步 → 邊走邊打 → 實戰（v17 重寫走位、移動護架、整組移三課）
   // 對手 AI 跟著解鎖：先只出慢直拳 → 不出拳讓你練拳 → 慢直拳（閃身）→ 慢勾拳（下潛）→ 直拳＋勾拳（反擊）→ 實戰用一般難度
   const LESSONS=[
     {id:'guard',title:'護架',unlock:['guard'],text:'兩根拇指按住螢幕左右兩邊＝舉起雙拳。對手會慢慢出拳，按住不要動，擋下 3 拳。',
@@ -3698,10 +3701,10 @@ async function boot(systems){
       fail:'release_no_punch',failText:'要先往下拉、停一下，再往上快甩放開'},
     {id:'double',title:'雙拳',unlock:[],text:'兩根拇指同時往上快甩，再一起放開＝左右各出一拳。做 2 次。',
       rings:[{x:.17,y:.74,g:'up',fast:1,label:'一起甩'},{x:.83,y:.74,g:'up',fast:1,label:'一起放開'}],goal:()=>doublePunches(),need:2,sliders:SL_PUNCH},
-    // v18：這個遊戲的基本打法——先擋、看到「破綻！」再打（對手護架舉著時直拳會被他的手臂擋掉）
-    {id:'blockhit',title:'擋下反擊',unlock:[],text:'對手護架舉著時，你的拳會被他的手臂擋掉。先按住兩根拇指擋下他的拳；他頭上出現「破綻！」時，馬上用一指快甩出拳。這樣打中 3 拳。',
-      rings:[{x:.17,y:.72,g:'hold',label:'按住擋'},{x:.83,y:.74,g:'up',fast:1,label:'破綻時快甩'}],ai:{types:['jab'],mul:1.5},cue:'先擋住，等「破綻！」再打',
-      goal:()=>ev('clean_hit'),need:3,sliders:SL_PUNCH,fail:'enemy_block',failText:'被他的手臂擋掉了：先擋下他的拳，看到「破綻！」再出拳'},
+    // v22：擋下不再給破綻，這一課改教「破防」——不用等他出拳也能打進去的方法；主要打法「閃過反擊」在後面
+    {id:'break',title:'破防',unlock:[],text:'對手護架舉著時，你的拳會被他的手臂擋掉，但每一拳都會把他的護架打鬆（頭上藍條）。連續出拳把藍條打到 0＝「破防！」，他的手會放下來，這時再打就打得進去。他出拳時先按住擋（擋只會少受傷）。這樣打中 3 拳。',
+      rings:[{x:.17,y:.72,g:'up',fast:1,label:'連打'},{x:.83,y:.72,g:'up',fast:1,label:'連打'}],ai:{types:['jab'],mul:1.5},cue:'連打他的護架，等「破防！」再打進去',
+      goal:()=>ev('clean_hit'),need:3,sliders:SL_PUNCH},
     {id:'walk',title:'走位',unlock:['walk'],text:'兩根拇指一起往同一個方向慢慢拖，按著不放：往上＝前進、往下＝後退、左右＝橫移，往回拉就停（不用拉得剛剛好）。單指拖不會走。想走快：兩指都滑進下方中間（光圈），停一下再一起推；拳套會放低、臉會露出來，滑出去就回到護架。走 3 公尺。',
       rings:[{x:.17,y:.72,g:'up',label:'一起慢慢拖'},{x:.83,y:.72,g:'up',label:'一起慢慢拖'}],goal:()=>tut.walk,need:3,unit:' 公尺',
       sliders:[['WALK_MIN','兩指平均拖多遠才起步',1.5,10,.5,'mm'],['WALK_EACH','每一指至少拖多遠',.5,8,.5,'mm'],['WALK_HOLD_MS','拖住多久才起步（快甩不算）',0,400,10,'ms'],['WALK_BACK','往回拉到幾成就停',.2,.9,.05,''],['MOVE_COS','兩指方向要多一致',.2,.95,.05,''],['MZ_SLOW','慢走速度',.1,1,.05,''],['MZ_BOTH','快走倍率',1,2,.05,'倍'],['MZ_EXIT_MM','滑出移動區多遠就回護架（0＝放開才結束）',0,25,1,'mm'],['MOVE_RADIUS','快走：推多遠算全速',3,20,.5,'mm'],['MZ_H','移動區高度（畫面比例）',.1,.4,.01,'']],

@@ -4,7 +4,7 @@
 // 用法：node scripts/human.mjs <novice|average|skilled> <gestures|gyro|lessons|match> [次數] [選項]
 // 這是模型，不是真人：誤差參數是依一般動作控制常識設的（見 PROFILES），只能找出「容錯太窄」的設計，不能取代真機試玩。
 import http from "node:http";import { readFile, stat } from "node:fs/promises";import path from "node:path";import { fileURLToPath } from "node:url";import { chromium } from "playwright";
-const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
+const ROOT=process.env.FIGHT_ROOT||path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");// FIGHT_ROOT：拿別的版本來對照
 const WHO=process.argv[2]||"average",SUITE=process.argv[3]||"gestures",N=Number(process.argv[4]||20),OPT=process.argv[5]||"";
 const W=844,H=390,MM=1/0.159;
 const PROFILES={
@@ -138,9 +138,12 @@ async function suiteGestures(gyro){
   await S.page.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(true);window.__fightRuntime.debugPlace(1.7);});
   const res={};
   const classify=ev=>{const a=[];for(const e of ev){if(e.type==="punch")a.push(e.kind+":"+e.hand);else if(e.type==="slip")a.push("slip:"+(e.dir>0?"R":"L")+":"+e.src);else if(e.type==="duck")a.push("duck:"+(e.src||"thumb"));else if(e.type==="release_no_punch")a.push("nopunch"+(e.why?":"+e.why:"")+"("+e.mm+")");else if(e.type==="move_enter")a.push("move");else if(e.type==="step")a.push("step");}return a;};
+  let afterThumbDodge=false;
   async function trial(name,want,fn){
     if(process.env.ONLY&&!new RegExp(process.env.ONLY).test(name))return;
     const r=res[name]=res[name]||{n:0,ok:0,wrong:0,none:0,extra:0,fails:{}};
+    if(afterThumbDodge){afterThumbDodge=false;await S.liftAll();await sleep(200);}// FS-12 規則 6：拇指閃身／下潛後要放開重按才能再出拳
+    if(/^拇指/.test(name))afterThumbDodge=true;
     await S.press("L");await S.press("R");await S.rehome(200);await sleep(450+rnd()*250);
     await S.page.evaluate(()=>window.__fightRuntime.debugKeep());
     const i0=(await S.st()).nEv;const info=await fn();await sleep(650);
@@ -169,7 +172,7 @@ async function suiteGestures(gyro){
     // ---- v21 走路：兩指一起往同方向慢慢拖 ----
     if(!process.env.ONLY||/走/.test(process.env.ONLY)){
       const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z),add=(k,ok,note)=>{const r=res[k]=res[k]||{n:0,ok:0,wrong:0,none:0,extra:0,fails:{}};r.n++;if(ok)r.ok++;else{r.none++;r.fails[note]=(r.fails[note]||0)+1;}};
-      const ready=async(d)=>{await S.liftAll();await sleep(250);await S.page.evaluate(d=>{window.__fightRuntime.debugKeep();window.__fightRuntime.debugPlace(d);},d);await S.press("L");await S.press("R");await sleep(350+rnd()*200);};
+      const ready=async(d)=>{await S.liftAll();await sleep(250);await S.page.evaluate(d=>{window.__fightRuntime.debugKeep();window.__fightRuntime.debugPlace(d,true);},d);await S.press("L");await S.press("R");await sleep(350+rnd()*200);};
       // 兩指各自有距離、時間、方向誤差，也不會同時起步
       const drag2=async(ux,uy)=>{const off=gauss()*P.async,tracks=[];let total=0;
         for(const h of ["L","R"]){const amp=nv([7,1.5],4.5,11),dur=nv([420,90],250,800),e=gauss()*P.dirErr*Math.PI/180,c=Math.cos(e),sn=Math.sin(e),t0=h==="L"?Math.max(0,off):Math.max(0,-off);
@@ -181,6 +184,7 @@ async function suiteGestures(gyro){
         await ready(d0);const i0=(await S.st()).nEv,a=await S.pos();
         await drag2(ux,uy);await sleep(700);const b=await S.pos();
         const bad=classify(await S.events(i0)).filter(g=>!g.startsWith("nopunch"));
+        if(process.env.HDEBUG)console.error("WALK "+nm+" "+JSON.stringify({a,b,ev:(await S.events(i0)).map(e=>e.type+(e.src?":"+e.src:""))}));
         add("兩指同向慢拖＝走路（"+nm+"）",dist(a,b)>.12&&bad.length===0,bad.join("+")||("只走 "+dist(a,b).toFixed(2)+" 公尺"));
         // 拖回原位：要停
         await S.rehome(nv([380,80],220,700));await sleep(200);const c=await S.pos();await sleep(500);const d=await S.pos();

@@ -109,13 +109,29 @@ try{
     await touch("touchStart",[[200,220,11],[640,220,12]]);const still=await stillFor(900);await touch("touchEnd",[]);await page.waitForTimeout(300);
     const dirs={};
     for(const [k,dx,dy] of [['up',0,-40],['down',0,40],['left',-40,0],['right',40,0]]){
-      // 後退那一趟站近一點（站太遠背後就是擂台邊，退不動）
-      await page.evaluate((d)=>window.__fightRuntime.debugPlace(d),k==='down'?1.4:2.6);await page.waitForTimeout(200);
+      // 先把對手放回擂台中間（不然背後可能就是擂台邊，退不動）；後退那一趟站近一點
+      await page.evaluate((d)=>window.__fightRuntime.debugPlace(d,true),k==='down'?1.4:2.6);await page.waitForTimeout(200);
       await slowDrag([[150,200,11],[700,200,12]],dx,dy);await page.waitForTimeout(150);dirs[k]=await stillFor(600);
       // 拖回原位就停
       for(let i=1;i<=8;i++){await touch("touchMove",[[150+dx*(8-i)/8,200+dy*(8-i)/8,11],[700+dx*(8-i)/8,200+dy*(8-i)/8,12]]);await page.waitForTimeout(40);}
       await page.waitForTimeout(150);dirs[k+'Back']=await stillFor(400);await touch("touchEnd",[]);await page.waitForTimeout(300);
     }
+    // 往回拉到一半就停（不用拉得剛剛好）；停住後從那裡再拖一次照樣會走
+    await page.evaluate(()=>window.__fightRuntime.debugPlace(2.2,true));await page.waitForTimeout(200);
+    await slowDrag([[150,200,11],[700,200,12]],40,0);await page.waitForTimeout(300);
+    for(let i=1;i<=6;i++){await touch("touchMove",[[190-i*4,200,11],[740-i*4,200,12]]);await page.waitForTimeout(40);}
+    await page.waitForTimeout(300);const half=await stillFor(500);
+    for(let i=1;i<=8;i++){await touch("touchMove",[[166+i*5,200,11],[716+i*5,200,12]]);await page.waitForTimeout(40);}
+    await page.waitForTimeout(250);const again=await stillFor(500);await touch("touchEnd",[]);await page.waitForTimeout(300);
+    // 往回拉過頭、拉到另一邊很遠＝反方向走
+    await page.evaluate(()=>window.__fightRuntime.debugPlace(2.2,true));await page.waitForTimeout(200);
+    await slowDrag([[150,200,11],[700,200,12]],40,0);await page.waitForTimeout(300);const r0=await ppos();
+    for(let i=1;i<=10;i++){await touch("touchMove",[[190-i*8,200,11],[740-i*8,200,12]]);await page.waitForTimeout(40);}
+    await page.waitForTimeout(700);const r1=await ppos();await touch("touchEnd",[]);await page.waitForTimeout(300);
+    console.log("INFO  v21 pull back "+JSON.stringify({half,again,reverse:+(r1.x-r0.x).toFixed(3)}));
+    check("v21：往回拉到一半就停（不用拉得剛剛好）",half<.02);
+    check("v21：停住後從那裡再拖一次照樣會走",again>.15);
+    check("v21：一路拉到另一邊＝反方向走",Math.abs(r1.x-r0.x)>.15&&dirs.right>0);
     console.log("INFO  v21 slow walk "+JSON.stringify({one,opp,still,dirs}));
     check("v21：單指拖不會走",one<.02);
     check("v21：兩指往相反方向拖不會走",opp<.02);

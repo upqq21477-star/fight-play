@@ -3305,9 +3305,9 @@ async function boot(systems){
     HITSTOP_MS:70,BUFFER_MS:150,PARRY_MS:150,PARRY_COOLDOWN:.4,
     // v18：PUNCH_TIME＝出拳動作時間倍率（越小越快）；HAPTIC＝命中震動（1 開 0 關）
     PUNCH_TIME:.75,HAPTIC:1,PARRY_STILL:3,
-    // v21 走路：兩指一起往同方向拖＝慢走（各指至少 WALK_EACH、平均至少 WALK_MIN 毫米，維持 WALK_HOLD_MS 才起步，快甩不算）；
+    // v21 走路：兩指一起往同方向拖＝慢走（各指至少 WALK_EACH、平均至少 WALK_MIN 毫米，維持 WALK_HOLD_MS 才起步，快甩不算；往回拉到最遠處的 WALK_BACK 成就停）；
     // 兩指都在移動區＝快走；任一指滑出移動區超過 MZ_EXIT_MM 就回護架（0＝放開才結束）；WALK_GLOVE 1＝走路時拳套照樣跟拇指
-    WALK_EACH:2,WALK_MIN:3.5,WALK_HOLD_MS:120,WALK_GLOVE:1,MZ_EXIT_MM:10,MZ_ANCHOR_MS:300,
+    WALK_EACH:2,WALK_MIN:3.5,WALK_HOLD_MS:120,WALK_BACK:.5,WALK_GLOVE:1,MZ_EXIT_MM:10,MZ_ANCHOR_MS:300,
     // v16：陀螺儀預設開（使用者 2026-11-29：閃身、下潛、前傾都用陀螺儀）；雲端模擬沒有感測器，維持關
     GYRO_ON:/[?&]runtime-simulation=1/.test(location.search)?0:1,GYRO_INVERT:0,GYRO_PITCH_INVERT:0,GYRO_DRIFT_S:0,GYRO_DEAD:2,GYRO_PIVOT:55,GYRO_LEAN:18,GYRO_DUCK_MAX:25,GYRO_SLIP_CM:9,GYRO_DUCK_CM:12,GYRO_VIEW:100,GYRO_COOLDOWN:.5,
     GYRO_FWD_MAX:15,GYRO_DUCK_RATE:80,
@@ -3405,13 +3405,13 @@ async function boot(systems){
     t.noPunchUntil=now+TUNING_INPUT.PUNCH_WINDOW_MS;logEvt('move_exit',{hand:t.hand});
   }
   // v21 慢走：兩指一起往同方向拖（只看位移，不看是不是同時動）。上＝前進、下＝後退、左右＝橫移；拖回原位就停。
-  const walkSt={cand:0,on:false};let lastWalkT=-9,walkBlockUntil=0,fastDisagree=false;
+  const walkSt={cand:0,on:false,peak:0,settle:false};let lastWalkT=-9,walkBlockUntil=0,fastDisagree=false;
   function slowWalkVec(){
     const list=[...thumbs.values()];
     if(list.length<2||!can('walk')||list.some(t=>t.move)){walkSt.cand=0;walkSt.on=false;return null;}
     // 拇指備援的閃身／下潛剛做完：那一下快滑不算走路
     const now=performance.now();
-    if(now<walkBlockUntil){walkSt.cand=0;walkSt.on=false;return null;}
+    if(now<walkBlockUntil||walkSt.settle){walkSt.cand=0;walkSt.on=false;return null;}
     const u=thumbUnit(),[a,b]=list;
     const va={x:(a.cur.x-a.walkOrigin.x)/u,y:(a.cur.y-a.walkOrigin.y)/u},vb={x:(b.cur.x-b.walkOrigin.x)/u,y:(b.cur.y-b.walkOrigin.y)/u};
     const la=Math.hypot(va.x,va.y),lb=Math.hypot(vb.x,vb.y),ax=(va.x+vb.x)/2,ay=(va.y+vb.y)/2,lm=Math.hypot(ax,ay);
@@ -3420,7 +3420,10 @@ async function boot(systems){
     const ok=la>=TUNING_INPUT.WALK_EACH*k&&lb>=TUNING_INPUT.WALK_EACH*k&&lm>=TUNING_INPUT.WALK_MIN*k&&cos>=TUNING_INPUT.MOVE_COS;
     if(!ok){walkSt.cand=0;walkSt.on=false;return null;}
     if(!walkSt.cand)walkSt.cand=now;
-    if(!walkSt.on){if(now-walkSt.cand<TUNING_INPUT.WALK_HOLD_MS)return null;walkSt.on=true;logEvt('walk_start',{});}
+    if(!walkSt.on){if(now-walkSt.cand<TUNING_INPUT.WALK_HOLD_MS)return null;walkSt.on=true;walkSt.peak=lm;logEvt('walk_start',{});}
+    // 往回拉到一半就停（人看不到原點在哪，沒辦法剛好拖回去）；等拇指停住再決定新的原點（見 walkTick）
+    walkSt.peak=Math.max(walkSt.peak,lm);
+    if(lm<walkSt.peak*TUNING_INPUT.WALK_BACK){walkSt.cand=0;walkSt.on=false;walkSt.settle=true;for(const t of list)t.wref={x:t.cur.x,y:t.cur.y,t:now};logEvt('walk_stop',{});return null;}
     return {x:ax/lm*TUNING_INPUT.MZ_SLOW,y:ay/lm*TUNING_INPUT.MZ_SLOW};
   }
   // 每張畫面呼叫：拇指拖著不動時沒有觸控事件，慢走的起步延遲要靠這裡算
@@ -3435,6 +3438,21 @@ async function boot(systems){
       }
     }
     if(anchoredNow)refreshThumbIntent();
+    if(walkSt.settle){
+      // 往回拉停下來之後：等兩指都停住。停的地方離原點不遠＝想回原位，原點就改成這裡（不用拖得剛剛好）；
+      // 已經拉到另一邊很遠＝想反方向走，原點不動
+      const list=[...thumbs.values()],u=thumbUnit();let rest=list.length>=2;
+      for(const t of list){
+        if(!t.wref||Math.hypot(t.cur.x-t.wref.x,t.cur.y-t.wref.y)>.8*u)t.wref={x:t.cur.x,y:t.cur.y,t:pn};
+        if(pn-t.wref.t<120)rest=false;
+      }
+      if(list.length<2)walkSt.settle=false;
+      else if(rest){
+        walkSt.settle=false;
+        const far=list.every(t=>Math.hypot(t.cur.x-t.walkOrigin.x,t.cur.y-t.walkOrigin.y)>=TUNING_INPUT.WALK_MIN*1.5*u);
+        if(!far)for(const t of list)t.walkOrigin={...t.cur};
+      }
+    }
     if(![...thumbs.values()].some(t=>t.move)){const w=slowWalkVec();joy=w||{x:0,y:0};}
     if(Math.hypot(joy.x,joy.y)>0)lastWalkT=gameTime;
   }
@@ -3663,7 +3681,7 @@ async function boot(systems){
   const SL_PUNCH=[['PUNCH_MIN','出拳最低距離',1,12,.1,'mm'],['PUNCH_WINDOW_MS','判定時間窗',60,260,10,'ms'],['PUNCH_GRACE_MS','甩完可以停多久再放開',0,160,10,'ms'],['HITSTOP_MS','命中慢動作',0,160,5,'ms'],['PUNCH_TIME','出拳動作時間',.5,1.2,.05,'倍'],['HAPTIC','命中震動',0,1,1,''],['BUFFER_MS','輸入緩衝',0,300,10,'ms']];
   const SL_SLIP=[['SLIP_MIN','閃身最低距離',3,20,.5,'mm'],['FAST_WINDOW_MS','快滑時間窗',80,300,10,'ms'],['SETTLE_MS','站定時間',0,400,10,'ms'],['SETTLE_MAX','站定容許晃動',.3,4,.1,'mm']];
   const SL_GYRO=[['GYRO_DRIFT_S','握姿自動回正（0＝關）',0,6,.5,'秒'],['GYRO_DEAD','死區',0,8,.5,'°'],['GYRO_PIVOT','身體轉軸長度（像從腰部彎）',7,90,1,'公分'],['GYRO_LEAN','頭部最大側移',0,30,1,'公分'],['GYRO_DUCK_MAX','頭部最大下沉',0,40,1,'公分'],['GYRO_SLIP_CM','側移多少算閃身',3,20,.5,'公分'],['GYRO_DUCK_CM','下沉多少算下潛',4,30,.5,'公分'],['GYRO_VIEW','畫面跟著手機轉',0,100,5,'%'],['GYRO_COOLDOWN','閃身冷卻',.2,1.5,.05,'秒']];
-  // 解鎖順序：先守（不會被打爆）→ 出拳（三種）→ 擋下反擊（v18）→ 移動區 → 高低護架 → 閃身 → 下潛 → 閃過反擊 → 墊步 → 邊走邊打 → 實戰（v17 重寫走位、移動護架、整組移三課）
+  // 解鎖順序：先守（不會被打爆）→ 出拳（三種）→ 擋下反擊（v18）→ 走位（v21）→ 高低護架 → 閃身 → 下潛 → 閃過反擊 → 墊步 → 邊走邊打 → 實戰（v17 重寫走位、移動護架、整組移三課）
   // 對手 AI 跟著解鎖：先只出慢直拳 → 不出拳讓你練拳 → 慢直拳（閃身）→ 慢勾拳（下潛）→ 直拳＋勾拳（反擊）→ 實戰用一般難度
   const LESSONS=[
     {id:'guard',title:'護架',unlock:['guard'],text:'兩根拇指按住螢幕左右兩邊＝舉起雙拳。對手會慢慢出拳，按住不要動，擋下 3 拳。',
@@ -3684,9 +3702,9 @@ async function boot(systems){
     {id:'blockhit',title:'擋下反擊',unlock:[],text:'對手護架舉著時，你的拳會被他的手臂擋掉。先按住兩根拇指擋下他的拳；他頭上出現「破綻！」時，馬上用一指快甩出拳。這樣打中 3 拳。',
       rings:[{x:.17,y:.72,g:'hold',label:'按住擋'},{x:.83,y:.74,g:'up',fast:1,label:'破綻時快甩'}],ai:{types:['jab'],mul:1.5},cue:'先擋住，等「破綻！」再打',
       goal:()=>ev('clean_hit'),need:3,sliders:SL_PUNCH,fail:'enemy_block',failText:'被他的手臂擋掉了：先擋下他的拳，看到「破綻！」再出拳'},
-    {id:'walk',title:'走位',unlock:['walk'],text:'兩根拇指一起往同一個方向慢慢拖，按著不放：往上＝前進、往下＝後退、左右＝橫移，拖回原位就停。單指拖不會走。想走快：兩指都滑進下方中間（光圈），停一下再一起推；拳套會放低、臉會露出來，滑出去就回到護架。走 3 公尺。',
+    {id:'walk',title:'走位',unlock:['walk'],text:'兩根拇指一起往同一個方向慢慢拖，按著不放：往上＝前進、往下＝後退、左右＝橫移，往回拉就停（不用拉得剛剛好）。單指拖不會走。想走快：兩指都滑進下方中間（光圈），停一下再一起推；拳套會放低、臉會露出來，滑出去就回到護架。走 3 公尺。',
       rings:[{x:.17,y:.72,g:'up',label:'一起慢慢拖'},{x:.83,y:.72,g:'up',label:'一起慢慢拖'}],goal:()=>tut.walk,need:3,unit:' 公尺',
-      sliders:[['WALK_MIN','兩指平均拖多遠才起步',1.5,10,.5,'mm'],['WALK_EACH','每一指至少拖多遠',.5,8,.5,'mm'],['WALK_HOLD_MS','拖住多久才起步（快甩不算）',0,400,10,'ms'],['MOVE_COS','兩指方向要多一致',.2,.95,.05,''],['MZ_SLOW','慢走速度',.1,1,.05,''],['MZ_BOTH','快走倍率',1,2,.05,'倍'],['MZ_EXIT_MM','滑出移動區多遠就回護架（0＝放開才結束）',0,25,1,'mm'],['MOVE_RADIUS','快走：推多遠算全速',3,20,.5,'mm'],['MZ_H','移動區高度（畫面比例）',.1,.4,.01,'']],
+      sliders:[['WALK_MIN','兩指平均拖多遠才起步',1.5,10,.5,'mm'],['WALK_EACH','每一指至少拖多遠',.5,8,.5,'mm'],['WALK_HOLD_MS','拖住多久才起步（快甩不算）',0,400,10,'ms'],['WALK_BACK','往回拉到幾成就停',.2,.9,.05,''],['MOVE_COS','兩指方向要多一致',.2,.95,.05,''],['MZ_SLOW','慢走速度',.1,1,.05,''],['MZ_BOTH','快走倍率',1,2,.05,'倍'],['MZ_EXIT_MM','滑出移動區多遠就回護架（0＝放開才結束）',0,25,1,'mm'],['MOVE_RADIUS','快走：推多遠算全速',3,20,.5,'mm'],['MZ_H','移動區高度（畫面比例）',.1,.4,.01,'']],
       toggles:[['WALK_GLOVE','走路時拳套照樣跟著拇指'],['MZ_SPEED_BY','快走速度改看拇指在螢幕多低']]},
     {id:'handmove',title:'高低護架',unlock:['handmove'],text:'單指慢慢拖，拳套跟著拇指走。往上拖＝高護架（擋住他的臉，肩膀和手還看得到）；往下拖＝低護架（上勾拳從這裡起手）。各做一次。',
       rings:[{x:.83,y:.62,g:'updown',label:'慢慢拖'}],goal:()=>(tut.high?1:0)+(tut.low?1:0),need:2,
@@ -4219,7 +4237,7 @@ async function boot(systems){
         // 只在模擬模式：直接出拳、讀拳套與對手身體的世界座標（穿模量測用）
         debugPunch:function(hand,type){pendingFlicks.push({hand,info:{forceType:type,dx:0,dy:.2,length:.2,duration:120,speed:1.6,curve:1,targetPose:null,targetZone:null,aimQuality:.55,reachIntent:.55}});},
         debugKeep:function(){enemy.hp=100;player.hp=100;roundLeft=75;},
-        debugPlace:function(dist){enemy.hp=100;player.hp=100;player.stamina=100;roundLeft=75;spatialAuthority.setPosition('player',{x:enemy.x,z:enemy.z+dist});enemy.root.position.set(enemy.x,0,enemy.z);},
+        debugPlace:function(dist,centre){if(centre)spatialAuthority.setPosition('enemy',{x:0,z:-1.3});enemy.hp=100;player.hp=100;player.stamina=100;roundLeft=75;spatialAuthority.setPosition('player',{x:enemy.x,z:enemy.z+dist});enemy.root.position.set(enemy.x,0,enemy.z);},
         // v12：對手胸口／頭部有多少比例沒被玩家手臂與拳套擋住（從鏡頭往取樣點打射線，只看玩家手臂）
         debugExposure:function(){
           scene.updateMatrixWorld(true);

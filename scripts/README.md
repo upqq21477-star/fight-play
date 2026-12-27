@@ -9,7 +9,7 @@ export THREE_LOCAL_DIR=$PWD/node_modules/three   # 用本機的 three，不連 C
 
 | 檔案 | 做什麼 | 怎麼跑 |
 |---|---|---|
-| `runtime-browser-simulation.mjs` | 回歸測試：精準的機器輸入，檢查規則有沒有壞（111 項） | `node scripts/runtime-browser-simulation.mjs` |
+| `runtime-browser-simulation.mjs` | 回歸測試：精準的機器輸入，檢查規則有沒有壞（121 項） | `node scripts/runtime-browser-simulation.mjs` |
 | `human.mjs` | **真人模擬評測**：有反應時間、手抖、兩手不同步、滑不準、放開晚的「人」來操作 | 見下 |
 | `human-all.sh` + `human-report.py` | 三種玩家全跑一輪並彙整 | `scripts/human-all.sh out 20 2 && python3 scripts/human-report.py out` |
 | `devices.mjs` | 十種螢幕尺寸拍照，檢查版面 | `node scripts/devices.mjs` |

@@ -611,6 +611,43 @@ try{
     let brk=0;for(let k=0;k<12&&!brk;k++){await p2.evaluate(k=>window.__fightRuntime.debugPunch(k%2?'L':'R','jab'),k);await p2.waitForTimeout(750);await p2.evaluate(()=>window.__fightRuntime.debugKeep());brk=await ev2('guard_break');}
     console.log("INFO  v18 guard break "+JSON.stringify({brk,blocks:await ev2('enemy_block')}));
     check("v18：連打對手護架會破防",brk>=1);
+    // ===== v24：智慧組合拳（閃過 → 破綻 → 左右輪流出直拳：第 3 拳自動變勾拳、第 4 拳上勾拳＝重擊） =====
+    {
+      const hs3=()=>p2.evaluate(()=>window.__fightRuntime.debugHuman());
+      const evs=()=>p2.evaluate(()=>JSON.parse(window.__fightLab.logPayload()).events.filter(e=>e.type==='combo_punch'||e.type==='combo_finish'));
+      await p2.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(false);window.__fightRuntime.debugPlace(1.6,true);});
+      let slipId=200;
+      const openBySlip=async()=>{
+        for(let r=0;r<6;r++){
+          const id=slipId;slipId+=4;const a=[200,250,id],b=[640,250,id+1];
+          await p2.evaluate(()=>window.__fightRuntime.debugKeep());
+          await tp("touchStart",[a]);await tp("touchStart",[a,b]);
+          let go=false;for(let k=0;k<400&&!go;k++){await p2.waitForTimeout(20);const s=await hs3();go=s.es==='windup'&&!s.feint&&s.et<.22;}
+          if(!go){await tp("touchEnd",[]);continue;}
+          const s0=await hs3(),dir=s0.side>0?-1:1;
+          for(let i=1;i<=3;i++){await tp("touchMove",[[200+dir*30*i,250,id],[640+dir*30*i,250,id+1]]);await p2.waitForTimeout(16);}
+          let open=false;for(let k=0;k<50&&!open;k++){await p2.waitForTimeout(20);open=await openNow();}
+          await tp("touchEnd",[]);if(open)return true;await p2.waitForTimeout(600);
+        }
+        return false;
+      };
+      let fin=0,ce=[];
+      for(let round=0;round<3&&!fin;round++){
+        if(!(await openBySlip()))continue;
+        await p2.waitForTimeout(200);
+        for(const h of ['L','R','L','R']){await p2.evaluate(h=>window.__fightRuntime.debugPunch(h,'jab'),h);await p2.waitForTimeout(300);}
+        await p2.waitForTimeout(900);fin=await ev2('combo_finish');ce=await evs();
+      }
+      console.log("INFO  v24 combo "+JSON.stringify(ce.slice(-4)));
+      check("v24：破綻中左右輪流出直拳，第 3 拳自動變勾拳",ce.some(e=>e.type==='combo_punch'&&e.kind==='hook'&&e.auto&&e.step===3));
+      check("v24：第 4 拳自動變上勾拳（重擊），打中＝組合拳完成",ce.some(e=>e.type==='combo_punch'&&e.kind==='upper'&&e.fin)&&fin>=1);
+      // 同一隻手連打不算組合
+      await p2.waitForTimeout(1200);const n0=(await evs()).filter(e=>e.type==='combo_punch').length;
+      const op2=await openBySlip();await p2.waitForTimeout(200);
+      for(const h of ['R','R','R']){await p2.evaluate(h=>window.__fightRuntime.debugPunch(h,'jab'),h);await p2.waitForTimeout(620);}
+      check("v24：同一隻手連打不會變成組合拳",op2&&(await evs()).filter(e=>e.type==='combo_punch').length===n0);
+      await p2.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(true);window.__fightRuntime.debugKeep();});await p2.waitForTimeout(400);
+    }
     // ===== v23：擊倒讀秒、對手 =====
     {
       const hs2=()=>p2.evaluate(()=>window.__fightRuntime.debugHuman());

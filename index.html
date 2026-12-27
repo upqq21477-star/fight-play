@@ -35,6 +35,9 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101722;col
 .meter.stamina>i{background:#e4bd69}
 .meter.stamina{position:relative}.meter.stamina.low>i{background:#ff6a4d;animation:stamLow .5s infinite alternate}@keyframes stamLow{to{opacity:.45}}
 #staminaLost{position:absolute;right:0;top:0;bottom:0;width:0;background:repeating-linear-gradient(135deg,#000a 0 3px,#5b2a2a 3px 6px)}#staminaWarn{position:absolute;left:30%;top:0;bottom:0;width:1px;background:#fff9}
+.kiRow{display:flex;align-items:center;gap:6px;margin:2px 0 -3px;font-size:10px;line-height:10px;color:#9fd8ff}.kiRow .meter{flex:1;height:5px;margin:0}.kiRow #kiText{min-width:3.2em;text-align:right;white-space:nowrap}
+.meter.ki>i{background:#58c8ff}.meter.ki.full>i{background:#fff;box-shadow:0 0 10px #6cf;animation:kiFull .35s infinite alternate}@keyframes kiFull{to{background:#58c8ff}}
+.zap{position:absolute;left:50%;top:42%;width:76vw;height:12px;margin-left:-38vw;z-index:7;pointer-events:none;background:linear-gradient(90deg,transparent,#bff 18%,#fff 50%,#9df 82%,transparent);filter:drop-shadow(0 0 10px #6cf);clip-path:polygon(0 40%,12% 0,24% 70%,38% 10%,52% 90%,66% 20%,80% 80%,100% 40%,80% 100%,66% 50%,52% 100%,38% 40%,24% 100%,12% 40%);animation:zap .24s ease-out forwards}@keyframes zap{0%{opacity:1;transform:rotate(var(--r)) scaleX(.2)}60%{opacity:1;transform:rotate(var(--r)) scaleX(1.05)}100%{opacity:0;transform:rotate(var(--r)) scaleX(1.2)}}
 #tiredFx{position:fixed;inset:0;pointer-events:none;z-index:4;opacity:0;transition:opacity .35s;box-shadow:inset 0 0 90px 30px rgba(120,10,0,.55)}
 .nameLine{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:#d9dce2}
 #playerPanel,#enemyPanel{flex:1}
@@ -258,6 +261,7 @@ html.rot #card{max-height:none!important}
     <div class="meter"><i id="playerHpBar"></i></div>
     <div class="nameLine" style="margin-top:5px"><span>肌耐力</span><span id="staminaText">100</span></div>
     <div class="meter stamina" id="staminaMeter"><i id="staminaBar"></i><b id="staminaLost"></b><u id="staminaWarn"></u></div>
+    <div class="kiRow"><span>氣</span><div class="meter ki" id="kiMeter"><i id="kiBar"></i></div><span id="kiText">0</span></div>
   </div>
   <div id="tiredFx"></div><div class="panel" id="timerPanel"><div id="roundLabel">ROUND 1</div><div id="timer">75</div></div>
   <div class="panel" id="enemyPanel">
@@ -341,7 +345,7 @@ html.rot #card{max-height:none!important}
     <p><b>打法：</b>對手護架舉著時，拳會被他的手臂擋掉。①讓他打空：歪手機閃過，或往後走讓他搆不到 → 出現「破綻！」→ 出拳，可以連打幾拳。②他的拳快碰到時才按下拇指＝招架，也有破綻。③一直打他的護架，藍色護架條歸零會「破防」。按住擋只是少受傷，不會有破綻。閃過或招架後的第一拳傷害最高。<br><b>組合拳：</b>破綻時左右拇指輪流往上甩，角色會自動打出 直拳→直拳→勾拳，最後一拳是重擊。甩太急會變軟拳；被擋下組合就斷；破綻快結束才出最後一拳會被擋下。（困難以上沒有這個輔助，拳種自己甩。）</p>
     <p>把對手生命打到 0＝擊倒，他會讀秒後站起來（而且變兇）；第 3 次擊倒＝K.O. 獲勝。你也一樣：倒 3 次就輸。75 秒到時先比擊倒次數，再比生命值。</p>
     <p id="diffHelp"></p>
-    <p id="footerNote">版本 v27（第一個技能「閃身步」：急速翻手機才觸發，慢慢歪不算；真的往旁邊踏一步，剛閃完雙手會亂甩一下；有字幕、音效、喊招；對手也會用）。原型畫面與數值皆為簡化版本。沒有模擬真實人體肌肉或完整剛體物理。</p>
+    <p id="footerNote">版本 v28（氣條＋兩個新招：閃過或招架成功會漲氣，氣滿時左右手快甩五下＝閃電五連鞭，連打五下、最後一下破防；連續左右急翻手機三下＝狗熊哆嗦毛，原地亂搖把拳都閃掉，但很耗耐力）</p>
   </div>
 </div>
 <div id="webglError"></div>
@@ -613,7 +617,11 @@ async function boot(systems){
       if(type==='clean_hit')player.stamina=Math.min(player.maxStamina,player.stamina+c*M.HIT_REFUND);
       else if(type==='whiff')player.stamina=Math.max(0,player.stamina-c*M.WHIFF_EXTRA);
       player.maxStamina=Math.max(M.CAP_FLOOR,player.maxStamina-loss);player.stamina=Math.min(player.stamina,player.maxStamina);
-    }else if(type==='evaded'||type==='player_block'||type==='arm_block'||type==='hit_taken'||type==='parry'){
+    }
+    if(type==='hit_taken'||type==='knockdown')SKILL.charge=0;
+    if(type==='evaded')kiAdd(player.action&&player.action.bear?TUNING_SKILL.KI_BEAR:d.late?TUNING_SKILL.KI_LATE:TUNING_SKILL.KI_EVADE);
+    else if(type==='parry')kiAdd(TUNING_SKILL.KI_PARRY);else if(type==='combo_finish')kiAdd(TUNING_SKILL.KI_FIN);
+    if(type==='evaded'||type==='player_block'||type==='arm_block'||type==='hit_taken'||type==='parry'){
       enemy.maxStamina=Math.max(M.E_FLOOR,enemy.maxStamina-(type==='evaded'?M.E_EVADED:type==='hit_taken'?M.E_HIT:M.E_BLOCKED));
     }
   }
@@ -643,6 +651,74 @@ async function boot(systems){
     document.getElementById('startBtn').addEventListener('click',function(){withGyroReady(nextRound);});
   }
   function nextRound(){MATCH.next=true;restart();}
+  // v28 氣＋大招。氣只從「防守成功」來（閃過、招架），亂打不會漲。
+  // KI_*＝各種來源給多少氣（滿 100）；WHIP_*＝閃電五連鞭；BEAR_*＝狗熊哆嗦毛
+  var TUNING_SKILL={KI_EVADE:20,KI_LATE:30,KI_PARRY:20,KI_BEAR:8,KI_FIN:6,
+    WHIP_GAP:.26,WHIP_N:5,WHIP_LEAD:.25,WHIP_HIT_S:.17,WHIP_DMG:3,WHIP_RANGE:2.95,WHIP_STAM:18,WHIP_CAP:1.5,
+    BEAR_S:1.0,BEAR_STAM:16,BEAR_CAP:.8,BEAR_WIN:.85,BEAR_CD:1.6};
+  var SKILL={ki:0,charge:0,chargeAt:-9,chargeHand:null,whip:null,flips:[],bearReadyAt:0,used:{whip:0,bear:0}};
+  function kiAdd(v){if(LAB.on||v<=0)return;const was=SKILL.ki;SKILL.ki=Math.min(100,SKILL.ki+v);
+    if(was<100&&SKILL.ki>=100){say('氣滿了：左右手快甩五下＝閃電五連鞭',1.8);buzz([30,40,30]);PLAY_LOG.push({t:+gameTime.toFixed(3),type:'ki_full'});}}
+  function whipCharging(){return SKILL.charge>=3&&gameTime-SKILL.chargeAt<=TUNING_SKILL.WHIP_GAP;}
+  // 氣滿時：左右手輪流快甩（每下間隔 WHIP_GAP 秒內）。前兩下照常出拳；第三下起＝起手式（雙手在護架位置發抖，不出拳）；第五下＝發動
+  // WHIP_GAP 只比組合拳的「太急」門檻（COMBO_MIN_MS 0.22 秒）多一點：這種速度本來就打不出組合拳，所以氣滿時照節奏打組合拳不會被吃掉
+  function whipFlick(f){
+    if(LAB.on||SKILL.ki<100||KD.active)return false;
+    if(SKILL.whip)return true;
+    const ok=SKILL.charge>0&&gameTime-SKILL.chargeAt<=TUNING_SKILL.WHIP_GAP&&f.hand!==SKILL.chargeHand;
+    if(!ok){SKILL.charge=1;SKILL.chargeAt=gameTime;SKILL.chargeHand=f.hand;return false;}
+    SKILL.charge++;SKILL.chargeAt=gameTime;SKILL.chargeHand=f.hand;
+    if(SKILL.charge<3)return false;
+    if(SKILL.charge===3){
+      for(const h of ['L','R']){const a=player.handActions[h];if(a&&a.contactAt==null&&!a.hitDone&&!a.blocked)player.handActions={...player.handActions,[h]:null};}
+      bufferedFlicks.length=0;comboReset();say('起手式…',.7);
+    }
+    playAudioCue('SKILL',.45);buzz(18);logEvt('whip_charge',{n:SKILL.charge});
+    if(SKILL.charge>=TUNING_SKILL.WHIP_N)startWhip();
+    return true;
+  }
+  function startWhip(){
+    const T=TUNING_SKILL;SKILL.ki=0;SKILL.charge=0;SKILL.whip={t0:gameTime,n:0};SKILL.used.whip++;
+    player.stamina=Math.max(0,player.stamina-T.WHIP_STAM);player.maxStamina=Math.max(TUNING_MATCH.CAP_FLOOR,player.maxStamina-T.WHIP_CAP);player.stamina=Math.min(player.stamina,player.maxStamina);
+    skillCall('閃電五連鞭','player');
+  }
+  function whipZap(n){
+    const host=fxBannerEl.parentNode;if(!host)return;
+    for(let i=0;i<2;i++){const z=document.createElement('i');z.className='zap';z.style.setProperty('--r',((n%2?-1:1)*(18+Math.random()*30)+(i?90:0))+'deg');z.style.top=(30+Math.random()*30)+'%';host.appendChild(z);setTimeout(function(){z.remove();},260);}
+  }
+  function whipTick(){
+    const w=SKILL.whip,T=TUNING_SKILL;if(!w)return;
+    if(gameEnded||KD.active||enemy.state==='ko'){SKILL.whip=null;return;}
+    const due=Math.floor((gameTime-w.t0-T.WHIP_LEAD)/T.WHIP_HIT_S)+1;
+    while(w.n<due&&w.n<T.WHIP_N){
+      const n=++w.n,ok=distanceXZ()<=T.WHIP_RANGE;
+      whipZap(n);playAudioCue('PARRIED',.9,n===T.WHIP_N);buzz(n===T.WHIP_N?[60,30,90]:28);
+      if(ok){
+        enemy.side=null;enemy.hp=Math.max(1,enemy.hp-T.WHIP_DMG);   // 搞笑起手式：傷害低，不會直接打倒
+        if(n===T.WHIP_N)breakEnemyGuard();
+        else{enemy.state='stagger';enemy.stateTimer=Math.max(.3,T.WHIP_HIT_S*1.6);enemy.reactionKind='hit';enemy.reactionSide=n%2?1:-1;enemy.attackResolved=true;enemy.attackResolvePending=false;enemy.comboLeft=0;enemy.fromStagger=false;}
+      }
+      logEvt('whip_hit',{n:n,ok:ok});
+      if(n===T.WHIP_N&&!ok)say('太遠了：五連鞭打空',1.1);
+    }
+    if(w.n>=T.WHIP_N&&gameTime-w.t0>T.WHIP_LEAD+T.WHIP_N*T.WHIP_HIT_S+.12)SKILL.whip=null;
+    updateHud();
+  }
+  // 狗熊哆嗦毛：連續左右急翻三下＝原地搖擺 BEAR_S 秒，這段時間的拳都閃掉（不用看方向），但雙手全程亂甩、很耗耐力、給的氣少
+  function bearFlip(now,dir){
+    const F=SKILL.flips,T=TUNING_SKILL;
+    while(F.length&&now-F[0].t>T.BEAR_WIN*1000)F.shift();
+    if(!dir)return;
+    const last=F[F.length-1];if(last&&last.dir===dir)return;
+    F.push({t:now,dir:dir});
+    if(F.length<3||LAB.on||!gameStarted||gameEnded||KD.active||SKILL.whip||gameTime<SKILL.bearReadyAt||(player.action&&player.action.bear))return;
+    if(player.stamina<T.BEAR_STAM){say('沒力了：搖不動',.8);F.length=0;return;}
+    F.length=0;SKILL.used.bear++;SKILL.bearReadyAt=gameTime+T.BEAR_S+T.BEAR_CD;
+    player.stamina-=T.BEAR_STAM;player.maxStamina=Math.max(TUNING_MATCH.CAP_FLOOR,player.maxStamina-T.BEAR_CAP);player.stamina=Math.min(player.stamina,player.maxStamina);
+    player.action={type:'slip',bear:true,start:gameTime,duration:T.BEAR_S,hand:null,side:dir,originX:player.x,originZ:player.z,facing:player.facing,hitDone:true,free:true,lockS:T.BEAR_S};
+    player.slipReadyAt=gameTime+T.BEAR_S+.4;
+    skillCall('狗熊哆嗦毛','player');logEvt('bear',{});
+  }
   // v27 招式演出：字幕＋音效＋喊招式名稱（手機內建語音；沒有中文語音時只有音效和字幕）
   function skillCall(name,who){
     fxBanner(name,who==='enemy'?'counter':'evade');playAudioCue('SKILL',.9,who==='enemy');logEvt('skill',{name:name,who:who});
@@ -1549,7 +1625,7 @@ async function boot(systems){
   const vfxToggleBtn=document.getElementById('vfxToggleBtn');
   const eventReadout=document.getElementById('eventReadout');
   let roundLeft=75,gameStarted=false,gameEnded=false,lastHud=0,messageUntil=0,staminaWasLow=false;
-  const staminaLostEl=document.getElementById('staminaLost'),staminaMeterEl=document.getElementById('staminaMeter'),tiredFxEl=document.getElementById('tiredFx'),roundLabelEl=document.getElementById('roundLabel');
+  const staminaLostEl=document.getElementById('staminaLost'),staminaMeterEl=document.getElementById('staminaMeter'),tiredFxEl=document.getElementById('tiredFx'),roundLabelEl=document.getElementById('roundLabel'),kiBarEl=document.getElementById('kiBar'),kiTextEl=document.getElementById('kiText'),kiMeterEl=document.getElementById('kiMeter');
   let testPaused=false,combatCueUntil=0;
   const presentationLog=[];
   let presentationSequence=0;
@@ -1978,7 +2054,7 @@ async function boot(systems){
     mzSynced='';setTimeout(()=>syncMoveZone(false),0);
     resetGyroPose();
     if(!labStarting){LAB.on=false;unlockedSkills=new Set(ALL_SKILLS);const lp=document.getElementById('labPanel');if(lp)lp.hidden=true;const lt=document.getElementById('labToggle');if(lt)lt.hidden=true;}labStarting=false;
-    {const nx=MATCH.next;MATCH.next=false;if(nx){MATCH.round++;MATCH.idx=PLAY_LOG.length;}else{PLAY_LOG.length=0;MATCH.round=1;MATCH.pw=0;MATCH.ew=0;MATCH.over=false;MATCH.idx=0;MATCH.log=[];player.maxStamina=100;enemy.maxStamina=100;player.maxHp=100;enemy.maxHp=100;}}
+    {const nx=MATCH.next;MATCH.next=false;if(nx){MATCH.round++;MATCH.idx=PLAY_LOG.length;}else{PLAY_LOG.length=0;SKILL.ki=0;SKILL.used={whip:0,bear:0};MATCH.round=1;MATCH.pw=0;MATCH.ew=0;MATCH.over=false;MATCH.idx=0;MATCH.log=[];player.maxStamina=100;enemy.maxStamina=100;player.maxHp=100;enemy.maxHp=100;}}
     unlockAudio();
     replayQualityPreviewActive=false;
     if(presentationPhase!=='LIVE')setPresentationPhase('LIVE');
@@ -1990,6 +2066,7 @@ async function boot(systems){
     enemy.hp=100;enemy.stamina=100;enemy.fatigue=0;enemy.posture=100;enemy.balance=100;enemy.injury=0;enemy.appliedOutcomeIds.clear();enemy.appliedResourceRequestIds.clear();enemy.balanceModel=createBalanceState();enemy.faceInjury=createInjuryState();enemy.hitReaction=null;enemy.hitReactionUntil=0;updateFaceInjuryVisual();spatialAuthority.setPosition('enemy',{x:0,z:-3.15});enemy.root.position.set(0,0,enemy.z);
     enemy.state='guard';enemy.stateTimer=.7;enemy.cooldown=.3;enemy.attackIndex=0;enemy.comboLeft=0;enemy.slowUntil=0;enemy.lastTypes=null;enemy.feinting=false;player.lastPunchTypes=[];enemy.attackId=null;enemy.attackResolved=false;enemy.attackResolvePending=false;enemy.reactionKind='none';enemy.reactionSide=1;enemy.glanceUntil=0;enemy.moving=false;
     player.hp=player.maxHp;player.stamina=player.maxStamina;enemy.hp=enemy.maxHp;enemy.stamina=enemy.maxStamina;staminaWasLow=false;
+    SKILL.charge=0;SKILL.whip=null;SKILL.flips.length=0;SKILL.bearReadyAt=0;enemy.side=null;enemy.sideReadyAt=0;
     KD.enemy=0;KD.player=0;KD.active=null;kdCueEl.hidden=true;enemy.lastEvadeLate=false;comboReset();COMBO.lastReleaseMs=-9999;
     enemy.guardHp=100;enemy.guardHitAt=-9;enemy.guardBrokenUntil=0;enemy.comboTaken=0;enemy.lastHitAt=-9;enemy.attackLanded=false;enemy.noOpen=false;enemy.fromStagger=false;enemy.counterUntil=0;enemy.counterK=1;
     impactSlowUntil=0;impactSlowScale=1;comboCount=0;comboAt=-9;comboMax=0;openCueOn=false;openCueEl.hidden=true;comboCueEl.classList.remove('on');player.hitKick=0;
@@ -2373,7 +2450,7 @@ async function boot(systems){
       const pulse=bodyAction.type==='backstep'?Math.sin(Math.PI*smooth(t)):dodgeShape(t);
       // v11：位移跟著「面向」走（原本用世界座標 x/z，繞到側面後閃身方向會錯）
       const f=bodyAction.facing??player.facing,rx=Math.cos(f),rz=Math.sin(f),bx=-Math.sin(f),bz=Math.cos(f);
-      if(bodyAction.type==='slip'){const st=bodyAction.step||0,k=bodyAction.side*(st?st*(1-(1-t)*(1-t)*(1-t)):.54*pulse);let nx=bodyAction.originX+rx*k,nz=bodyAction.originZ+rz*k;
+      if(bodyAction.type==='slip'){const st=bodyAction.step||0,k=bodyAction.bear?Math.sin(t*Math.PI*5)*.24*(1-t*.5):bodyAction.side*(st?st*(1-(1-t)*(1-t)*(1-t)):.54*pulse);let nx=bodyAction.originX+rx*k,nz=bodyAction.originZ+rz*k;
         if(st&&bodyAction.d0>.5){const ex=nx-enemy.x,ez=nz-enemy.z,dd=Math.hypot(ex,ez)||1;nx=enemy.x+ex*bodyAction.d0/dd;nz=enemy.z+ez*bodyAction.d0/dd;}
         spatialAuthority.setPosition('player',{x:nx,z:nz});}
       else if(bodyAction.type==='duck'){const k=.05*pulse;spatialAuthority.setPosition('player',{x:bodyAction.originX+bx*k,z:bodyAction.originZ+bz*k});}
@@ -2528,7 +2605,7 @@ async function boot(systems){
   function dodgeOutcome(){
     const a=player.action;
     if(!dodgeActive())return {evaded:false,collided:false};
-    if(a.type==='slip')return a.side*enemy.attackSide>0?{evaded:false,collided:true}:{evaded:true,collided:false};
+    if(a.type==='slip')return a.bear?{evaded:true,collided:false}:a.side*enemy.attackSide>0?{evaded:false,collided:true}:{evaded:true,collided:false};
     if(a.type==='duck')return enemy.attackType==='body'?{evaded:false,collided:true}:{evaded:true,collided:false};
     if(a.type==='backstep')return distanceXZ()>3.42?{evaded:true,collided:false}:{evaded:false,collided:true};
     return {evaded:false,collided:false};
@@ -2818,6 +2895,7 @@ async function boot(systems){
       staminaWasLow=low;}
     ui.eHp.style.width=clamp(enemy.hp,0,100)+'%';
     ui.eHpText.textContent=Math.round(enemy.hp)+' / '+Math.round(enemy.maxHp)+(enemy.maxStamina<99.5?'　體能 '+Math.round(enemy.maxStamina):'');
+    kiBarEl.style.width=SKILL.ki+'%';kiTextEl.textContent=SKILL.ki>=100?'滿！快甩五下':Math.round(SKILL.ki);kiMeterEl.classList.toggle('full',SKILL.ki>=100);
     roundLabelEl.textContent=LAB.on?'教學':'ROUND '+MATCH.round+'　'+MATCH.pw+'：'+MATCH.ew;
     enemyGuardBar.style.width=clamp(enemy.guardHp===undefined?100:enemy.guardHp,0,100)+'%';
     ui.timer.textContent=Math.ceil(roundLeft);
@@ -2846,6 +2924,7 @@ async function boot(systems){
     gameTime+=dt;
     while(pendingFlicks.length){
       const f=pendingFlicks.shift();
+      if(whipFlick(f))continue;
       // 輸入緩衝：手還在收拳時先記住，能動的第一刻就出
       if(TUNING_INPUT.BUFFER_MS>0&&!canStartHandAction(player.handActions,f.hand,{bodyLocked:bodyLocks()})){
         // v15：閃身／下潛中甩出的拳記到閃完那一刻（閃過反擊），不再過 0.15 秒就丟掉
@@ -2856,6 +2935,7 @@ async function boot(systems){
         f.expire=performance.now()+TUNING_INPUT.BUFFER_MS+dodgeLeft+comboWait;bufferedFlicks.push(f);}
       else startAttack(f.info,f.hand,simTick);
     }
+    whipTick();
     for(let i=bufferedFlicks.length-1;i>=0;i--){
       const f=bufferedFlicks[i];
       if(performance.now()>f.expire){bufferedFlicks.splice(i,1);continue;}
@@ -2946,7 +3026,7 @@ async function boot(systems){
     if(player.action&&['slip','duck'].includes(player.action.type)){
       const dt0=clamp((gameTime-player.action.start)/player.action.duration,0,1),dp=dodgeShape(dt0);
       // 閃身：頭往側邊、身體側彎（roll）、膝蓋微沉、上身微前傾
-      if(player.action.type==='slip'){dodgeRoll=-player.action.side*.16*dp;dodgeDrop=.07*dp;dodgePitch=-.05*dp;slipSuppress=dp;}
+      if(player.action.type==='slip'){dodgeRoll=player.action.bear?-Math.sin(dt0*Math.PI*5)*.2:-player.action.side*.16*dp;dodgeDrop=.07*dp;dodgePitch=-.05*dp;slipSuppress=dp;}
       // 下潛：屈膝下沉、上身前傾、視線往下一點，回來時先起身
       else{dodgeDrop=.30*dp;dodgePitch=-.13*dp;}
     }
@@ -3312,8 +3392,8 @@ async function boot(systems){
     }
 
     // v27 閃身步：雙手失控（閃的前 FLIP_LOCK 秒手套亂甩）
-    {const a=player.action;if(a&&a.type==='slip'&&a.lockS&&gameTime-a.start<a.lockS){const k=Math.sin(Math.PI*(gameTime-a.start)/a.lockS)*.15;
-      for(const h of ['L','R']){const q=playerControlTargets[h];if(q&&Number.isFinite(q.x)){const ph=gameTime*34+(h==='L'?0:2.1);q.x+=Math.sin(ph)*k;q.y+=Math.cos(ph*1.3)*k*.7-k*.45;}}}}
+    {const a=player.action,lock=a&&a.type==='slip'&&a.lockS&&gameTime-a.start<a.lockS,wc=whipCharging()||!!SKILL.whip;if(lock||wc){const k=SKILL.whip?.24:wc?.11:Math.sin(Math.PI*(gameTime-a.start)/a.lockS)*(a.bear?.2:.15);
+      for(const h of ['L','R']){const q=playerControlTargets[h];if(q&&Number.isFinite(q.x)){const ph=gameTime*34+(h==='L'?0:2.1);q.x+=Math.sin(ph*(wc?1.7:1))*k;q.y+=Math.cos(ph*1.3)*k*.7-(wc?0:k*.45);}}}}
     const spatialSnapshot=spatialAuthority.getSnapshot().player;
     // v10 拳套碰撞停止：兩手互不穿、拳套停在對手表面、不貼臉（出拳的手優先，另一手讓位）
     {
@@ -4148,6 +4228,7 @@ async function boot(systems){
         if(flipSamples.length>=4){const m=flipSamples.slice().sort(function(a,b){return a-b;})[flipSamples.length>>1],v=Math.round(clamp(m*.55,7,15)*2)/2;
           if(v!==TUNING_INPUT.FLIP_DEG){TUNING_INPUT.FLIP_DEG=v;saveSettings();logEvt('flip_tune',{deg:v,median:+m.toFixed(1)});}}}
       flipBurst=0;}}
+    bearFlip(now,flip);if(player.action&&player.action.bear)flip=0;
     if(flip&&(player.handActions.L||player.handActions.R||thumbFlicking()))flip=0;   // 出拳帶動的轉身＝轉身發力，不是閃身步
     if(flip&&free&&can('slip')&&gameTime>=(player.slipReadyAt||0)){
       startDodge({dx:flip,dy:0,gyro:true});
@@ -4430,7 +4511,7 @@ async function boot(systems){
   document.getElementById('labCopy').addEventListener('click',async()=>{
     try{await navigator.clipboard.writeText(logPayload());say('紀錄已複製，可直接貼給我',1.4);}catch(e){say('複製失敗',1.2);}
   });
-  window.__fightLab={TUNING_MATCH,MATCH,LAB,TUNING_INPUT,selectLabItem,logPayload,startTutorial,exitTutorial,can,LESSONS};
+  window.__fightLab={TUNING_SKILL,SKILL,TUNING_MATCH,MATCH,LAB,TUNING_INPUT,selectLabItem,logPayload,startTutorial,exitTutorial,can,LESSONS};
   bindPointerEvents({
     windowTarget:window,
     onPointerDown:thumbDown,
@@ -4531,6 +4612,7 @@ async function boot(systems){
           });
         },
         finishRound:function(){MATCH.ew=TUNING_MATCH.WIN-1;finishGame(false,'Runtime simulation end');},
+        debugKi:function(v){SKILL.ki=v;updateHud();},
         debugEndRound:function(w){finishGame(w,'測試：直接結束這一回合');},
         // 只在模擬模式：直接出拳、讀拳套與對手身體的世界座標（穿模量測用）
         debugPunch:function(hand,type){pendingFlicks.push({hand,info:{forceType:type,dx:0,dy:.2,length:.2,duration:120,speed:1.6,curve:1,targetPose:null,targetZone:null,aimQuality:.55,reachIntent:.55}});},
@@ -4577,8 +4659,8 @@ async function boot(systems){
         debugGyroEff:function(){return gyroEffAngle();},
         // 真人模擬評測用：只讀狀態，不改遊戲
         debugKnock:function(who){if(!canKnockdown(who))return false;if(who==='enemy'){enemy.hp=0;enemy.state='ko';}else player.hp=0;startKnockdown(who);return true;},
-        debugHuman:function(){const L=LAB.on?currentLesson():null;return {eside:!!enemy.side,lock:bodyLocks(),round:MATCH.round,pw:MATCH.pw,ew:MATCH.ew,over:MATCH.over,cap:player.maxStamina,ecap:enemy.maxStamina,stam:player.stamina,rounds:MATCH.log,combo:COMBO.count,assist:comboAssistOn(),hpE:enemy.hp,hpP:player.hp,kd:KD.active?KD.active.who:null,kdE:KD.enemy,kdP:KD.player,opp:OPP_KEY,t:gameTime,es:enemy.state,et:enemy.stateTimer,side:enemy.attackSide,kind:enemy.attackType,feint:!!enemy.feinting,resolved:!!enemy.attackResolved,hold:tutHold?{need:tutHold.need,dir:tutHold.dir}:null,slow:LAB.on&&gameTime<tutSlowUntil,open:openCueOn,act:player.action?player.action.type:null,lesson:L?L.id:null,goal:L?Math.floor(Number(L.goal())||0):0,need:L?L.need:0,hp:player.hp,ehp:enemy.hp,started:gameStarted,ended:gameEnded,gyro:TUNING_INPUT.GYRO_ON&&isCalibrated(gyroState)?1:0,lat:gyroPose.lateral,drop:gyroPose.drop,nEv:PLAY_LOG.length};},
-        debugEvents:function(i){return PLAY_LOG.slice(i).map(function(e){return {dist:e.dist,t:e.t,step:e.step,fin:e.fin,auto:e.auto,rushed:e.rushed,punch:e.punch,type:e.type,lag:e.lag,held:e.held,n:e.n,gaps:e.gaps,kind:e.kind,dir:e.dir,src:e.src,hand:e.hand,mm:e.mm,why:e.why,dodge:e.dodge,zone:e.zone,counter:e.counter,ok:e.ok,need:e.need,did:e.did,lead:e.lead,late:e.late,who:e.who,damage:e.damage};});},
+        debugHuman:function(){const L=LAB.on?currentLesson():null;return {ki:SKILL.ki,whip:!!SKILL.whip,bear:!!(player.action&&player.action.bear),used:SKILL.used,eside:!!enemy.side,lock:bodyLocks(),round:MATCH.round,pw:MATCH.pw,ew:MATCH.ew,over:MATCH.over,cap:player.maxStamina,ecap:enemy.maxStamina,stam:player.stamina,rounds:MATCH.log,combo:COMBO.count,assist:comboAssistOn(),hpE:enemy.hp,hpP:player.hp,kd:KD.active?KD.active.who:null,kdE:KD.enemy,kdP:KD.player,opp:OPP_KEY,t:gameTime,es:enemy.state,et:enemy.stateTimer,side:enemy.attackSide,kind:enemy.attackType,feint:!!enemy.feinting,resolved:!!enemy.attackResolved,hold:tutHold?{need:tutHold.need,dir:tutHold.dir}:null,slow:LAB.on&&gameTime<tutSlowUntil,open:openCueOn,act:player.action?player.action.type:null,lesson:L?L.id:null,goal:L?Math.floor(Number(L.goal())||0):0,need:L?L.need:0,hp:player.hp,ehp:enemy.hp,started:gameStarted,ended:gameEnded,gyro:TUNING_INPUT.GYRO_ON&&isCalibrated(gyroState)?1:0,lat:gyroPose.lateral,drop:gyroPose.drop,nEv:PLAY_LOG.length};},
+        debugEvents:function(i){return PLAY_LOG.slice(i).map(function(e){return {name:e.name,ok:e.ok,dist:e.dist,t:e.t,step:e.step,fin:e.fin,auto:e.auto,rushed:e.rushed,punch:e.punch,type:e.type,lag:e.lag,held:e.held,n:e.n,gaps:e.gaps,kind:e.kind,dir:e.dir,src:e.src,hand:e.hand,mm:e.mm,why:e.why,dodge:e.dodge,zone:e.zone,counter:e.counter,ok:e.ok,need:e.need,did:e.did,lead:e.lead,late:e.late,who:e.who,damage:e.damage};});},
         // v15 S2：強制對手出某一拳；量出拳手肘角、兩膝角、拳套與玩家頭的位置（對手本地座標）
         debugForceAttack:function(type,side,noGuardStop){window.__forceAttack=type?{type,side:side||1}:null;window.__noGuardStop=!!(type&&noGuardStop);},
         debugImpactPose:function(){return enemy.lastImpactPose||null;},

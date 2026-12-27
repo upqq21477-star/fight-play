@@ -335,10 +335,10 @@ html.rot #card{max-height:none!important}
     <p>第一人稱手機拳擊原型。這一版只測兩個人能否形成可理解的攻防循環：讀招、切入、出拳、閃避、格擋與恢復。</p>
     <p>橫拿手機，兩根拇指放在螢幕左右兩邊。左拇指管左手，右拇指管右手。</p>
     <p id="stageHelp"></p>
-    <p><b>打法：</b>對手護架舉著時，拳會被他的手臂擋掉。①讓他打空：歪手機閃過，或往後走讓他搆不到 → 出現「破綻！」→ 出拳，可以連打幾拳。②他的拳快碰到時才按下拇指＝招架，也有破綻。③一直打他的護架，藍色護架條歸零會「破防」。按住擋只是少受傷，不會有破綻。閃過或招架後的第一拳傷害最高。</p>
+    <p><b>打法：</b>對手護架舉著時，拳會被他的手臂擋掉。①讓他打空：歪手機閃過，或往後走讓他搆不到 → 出現「破綻！」→ 出拳，可以連打幾拳。②他的拳快碰到時才按下拇指＝招架，也有破綻。③一直打他的護架，藍色護架條歸零會「破防」。按住擋只是少受傷，不會有破綻。閃過或招架後的第一拳傷害最高。<br><b>組合拳：</b>破綻時左右拇指輪流往上甩，角色會自動打出 直拳→直拳→勾拳，最後一拳是重擊。甩太急會變軟拳；被擋下組合就斷；破綻快結束才出最後一拳會被擋下。（困難以上沒有這個輔助，拳種自己甩。）</p>
     <p>把對手生命打到 0＝擊倒，他會讀秒後站起來（而且變兇）；第 3 次擊倒＝K.O. 獲勝。你也一樣：倒 3 次就輸。75 秒到時先比擊倒次數，再比生命值。</p>
     <p id="diffHelp"></p>
-    <p id="footerNote">版本 v23（擊倒制：倒地讀秒，第 3 次倒地才結束；拳快到才閃＝極限閃避，反擊更痛；新對手「快手」「重砲」，打贏才解鎖）。原型畫面與數值皆為簡化版本。沒有模擬真實人體肌肉或完整剛體物理。</p>
+    <p id="footerNote">版本 v24（智慧組合拳：破綻時左右拇指輪流甩，自動接成直拳→直拳→勾拳，最後一拳是重擊；甩太急會變軟拳）。原型畫面與數值皆為簡化版本。沒有模擬真實人體肌肉或完整剛體物理。</p>
   </div>
 </div>
 <div id="webglError"></div>
@@ -1782,7 +1782,7 @@ async function boot(systems){
   }
   const kdCueEl=document.getElementById('kdCue');
   function canKnockdown(who){return !LAB.on&&KD[who]<TUNING_PACE.KD_MAX-1;}
-  function startKnockdown(who){
+  function startKnockdown(who){comboReset();
     const n=KD[who]++;
     KD.active={who:who,t0:gameTime,count:0,n:n,upAt:(who==='enemy'?TUNING_PACE.KD_UP_ENEMY:TUNING_PACE.KD_UP_PLAYER)[n]||6};
     logEvt('knockdown',{who:who,n:n+1});
@@ -1893,7 +1893,7 @@ async function boot(systems){
     player.parryUntil=0;player.parryCooldownUntil=0;player.parryPoseUntil=0;player.parryWindow=null;player.damageReactionUntil=0;
     enemy.hp=100;enemy.stamina=100;enemy.fatigue=0;enemy.posture=100;enemy.balance=100;enemy.injury=0;enemy.appliedOutcomeIds.clear();enemy.appliedResourceRequestIds.clear();enemy.balanceModel=createBalanceState();enemy.faceInjury=createInjuryState();enemy.hitReaction=null;enemy.hitReactionUntil=0;updateFaceInjuryVisual();spatialAuthority.setPosition('enemy',{x:0,z:-3.15});enemy.root.position.set(0,0,enemy.z);
     enemy.state='guard';enemy.stateTimer=.7;enemy.cooldown=.3;enemy.attackIndex=0;enemy.comboLeft=0;enemy.slowUntil=0;enemy.lastTypes=null;enemy.feinting=false;player.lastPunchTypes=[];enemy.attackId=null;enemy.attackResolved=false;enemy.attackResolvePending=false;enemy.reactionKind='none';enemy.reactionSide=1;enemy.glanceUntil=0;enemy.moving=false;
-    KD.enemy=0;KD.player=0;KD.active=null;kdCueEl.hidden=true;enemy.lastEvadeLate=false;
+    KD.enemy=0;KD.player=0;KD.active=null;kdCueEl.hidden=true;enemy.lastEvadeLate=false;comboReset();COMBO.lastReleaseMs=-9999;
     enemy.guardHp=100;enemy.guardHitAt=-9;enemy.guardBrokenUntil=0;enemy.comboTaken=0;enemy.lastHitAt=-9;enemy.attackLanded=false;enemy.noOpen=false;enemy.fromStagger=false;enemy.counterUntil=0;enemy.counterK=1;
     impactSlowUntil=0;impactSlowScale=1;comboCount=0;comboAt=-9;comboMax=0;openCueOn=false;openCueEl.hidden=true;comboCueEl.classList.remove('on');player.hitKick=0;
     hintHidden=false;{const h=document.getElementById('hint');if(h)h.style.opacity='';}
@@ -1928,12 +1928,12 @@ async function boot(systems){
   // 難度（魂類曲線：靠預兆、空檔、連擊、延遲、防守變難，不加血）。全部為初始值【推測】，等試玩調整。
   // windup＝起手時間；預兆（起手到打中）＝windup＋0.08。punish＝recover＋cooldown。
   const DIFFICULTY={
-    easy:  {name:'簡單',windup:{jab:.92,hook:1.07,body:1.02},recover:.85,cooldown:.65,comboMax:1,delayP:0,  delay:0,  feint:0,  block:0,  punishWhiff:0,  dmg:.70,slow:.60,pattern:true,comboCap:4,guardK:1.4,breakTime:1.7,armor:false,
+    easy:  {name:'簡單',windup:{jab:.92,hook:1.07,body:1.02},recover:.85,cooldown:.65,comboMax:1,delayP:0,  delay:0,  feint:0,  block:0,  punishWhiff:0,  dmg:.70,slow:.60,pattern:true,comboCap:4,guardK:1.4,breakTime:1.7,armor:false,assist:true,
             help:'直拳預兆約 1.0 秒、固定輪替出拳、不主動擋。歪手機閃過他的拳，看到「破綻！」再打，一次最多連 4 拳。來不及閃就按住擋（少受傷）。'},
-    normal:{name:'一般',windup:{jab:.72,hook:.87,body:.80},  recover:.65,cooldown:.55,comboMax:2,delayP:0,  delay:0,  feint:0,  block:.20,punishWhiff:.25,dmg:1,  slow:.50,comboCap:3,guardK:1,breakTime:1.4,armor:false,
+    normal:{name:'一般',windup:{jab:.72,hook:.87,body:.80},  recover:.65,cooldown:.55,comboMax:2,delayP:0,  delay:0,  feint:0,  block:.20,punishWhiff:.25,dmg:1,  slow:.50,comboCap:3,guardK:1,breakTime:1.4,armor:false,assist:true,
             help:'直拳預兆約 0.8 秒、偶爾兩連擊、偶爾擋拳。破綻時間較短，一次最多連 3 拳。'},
     hard:  {name:'困難',windup:{jab:.57,hook:.72,body:.66},  recover:.55,cooldown:.40,comboMax:3,delayP:.20,delay:.10,feint:.10,block:.40,punishWhiff:.50,dmg:1,  slow:.35,comboCap:3,guardK:.8,breakTime:1.2,armor:true,
-            help:'直拳預兆約 0.65 秒（練熟的一般人極限）、會延遲出拳、會擋、打空會被反擊。他出拳時直拳打不斷他。'},
+            help:'直拳預兆約 0.65 秒（練熟的一般人極限）、會延遲出拳、會擋、打空會被反擊。他出拳時直拳打不斷他。沒有組合拳輔助：勾拳、上勾拳要自己甩。'},
     hell:  {name:'地獄',windup:{jab:.42,hook:.57,body:.50},  recover:.42,cooldown:.28,comboMax:4,delayP:.35,delay:.25,feint:.25,block:.60,punishWhiff:.80,dmg:1.25,slow:.20,comboCap:2,guardK:.6,breakTime:1.0,armor:true,
             help:'直拳預兆約 0.5 秒（前 10% 高手）、常假動作與延遲、常擋、打空幾乎必被反擊。他出拳時直拳打不斷他，一次最多連 2 拳。'}
   };
@@ -1998,6 +1998,30 @@ async function boot(systems){
     if(!gyroDrivesBody()||type!=='jab')return 0;
     return clamp((gyroPose.forward||0)*100/Math.max(1,TUNING_INPUT.GYRO_FWD_MAX),0,1)*TUNING_INPUT.LEAN_POWER;
   }
+  // v24 智慧組合拳。遊戲決定「這一拳長什麼樣」，玩家決定「什麼時候打、打幾下、要不要賭最後一拳」：
+  //  ・左右手輪流出直拳，每一拳要在上一拳出手後 COMBO_GAP 秒內接上；第 3 拳自動變勾拳（簡單：第 4 拳上勾拳），最後一拳＝重擊
+  //  ・甩太急（兩次放開間隔 < COMBO_MIN_MS）＝軟拳、組合歸零；被他擋下＝組合歸零（所以只有破綻中打得出來）
+  //  ・最後一拳動作比較慢：破綻快結束才出會被擋下
+  const COMBO={count:0,lastStartAt:-9,lastHand:null,lastReleaseMs:-9999};
+  function comboReset(){COMBO.count=0;COMBO.lastStartAt=-9;COMBO.lastHand=null;}
+  function comboSeq(){const c=DIFF.comboCap||3;return c>=4?['jab','jab','hook','upper']:c>=3?['jab','jab','hook']:['jab','hook'];}
+  function comboAssistOn(){return !!TUNING_INPUT.COMBO_ASSIST&&!!DIFF.assist&&!LAB.on;}
+  function comboPlan(hand,type,rushed){
+    const seq=comboSeq();
+    if(rushed){comboReset();return {type:type,step:0,finisher:false,rushed:true,auto:false};}
+    let step=(gameTime-COMBO.lastStartAt<=TUNING_INPUT.COMBO_GAP&&hand!==COMBO.lastHand)?COMBO.count:0;
+    if(step>=seq.length)step=0;
+    const last=step===seq.length-1,assist=comboAssistOn()&&type==='jab'&&step>0;
+    // 選得到的拳：太遠打不到的勾拳／上勾拳不選（上勾拳 → 勾拳 → 直拳），最後一拳就算是直拳也算重擊
+    let out=type;
+    if(assist){const d=distanceXZ(),ok=k=>d<=attackDefinitions[k].reach*.78-.04;out=seq[step];if(out==='upper'&&!ok('upper'))out='hook';if(out==='hook'&&!ok('hook'))out='jab';}
+    return {type:out,step:step,finisher:last&&(assist||out==='hook'||out==='upper'),rushed:false,auto:assist&&(out!=='jab'||last)};
+  }
+  function comboOnStart(hand,cb){if(LAB.on)return;COMBO.count=cb.step+1;COMBO.lastStartAt=gameTime;COMBO.lastHand=hand;}
+  function comboOnCleanHit(action){
+    if(LAB.on||!action.comboFinisher)return false;
+    comboReset();logEvt('combo_finish',{kind:action.type,step:action.comboStep+1});return true;
+  }
   function startAttack(gestureInfo,hand,simTick){
     if(!gameStarted||gameEnded||!canStartHandAction(player.handActions,hand,{bodyLocked:bodyLocks()}))return;
     const dist=distanceXZ();
@@ -2009,6 +2033,7 @@ async function boot(systems){
     else if(incoming && dist<3.85 && inward && gestureInfo.dy>-.10){type='spiral';}
     else if(Math.abs(gestureInfo.dx)>Math.abs(gestureInfo.dy)*1.10 && Math.abs(gestureInfo.dx)>.11){type='hook';}
     else if(gestureInfo.dy>.13){type='upper';}
+    const cb=comboPlan(hand,type,!!gestureInfo.rushed);type=cb.type;
     const turnK=clamp(gestureInfo.bodyTurn||0,0,1),leanK=gyroLeanPower(type);
     // 轉身帶動：這一拳的動作時間縮短（最多 ROT_SPEED），判定時段比例不變
     // v18：放開到打中的時間縮短（PUNCH_TIME＝動作時間倍率；直拳放開後約 0.28 秒打到，原本 0.37 秒）
@@ -2016,13 +2041,16 @@ async function boot(systems){
     const staminaCost=data.cost*TUNING_INPUT.STAMINA_SCALE;
     if(player.stamina<staminaCost){say('肌耐力不足',.8);return;}
     player.lastPunchTypes=[type,...(player.lastPunchTypes||[])].slice(0,3);
-    const side = type==='spiral' ? (enemy.attackSide>0?-1:1) : (gestureInfo.dx>=0?-1:1);
+    const side = type==='spiral' ? (enemy.attackSide>0?-1:1) : cb.auto&&type!=='jab' ? (hand==='L'?-1:1) : (gestureInfo.dx>=0?-1:1);
     const sign=hand==='L'?-1:1,previewPose=playerControlTargets[hand];
     const fatigue=fatiguePerformance(player);
     const recoveryExtra=(fatigue.recoveryMultiplier-1)*data.duration;
     const targetPose=gestureInfo.targetPose?{x:gestureInfo.targetPose.x*sign,y:gestureInfo.targetPose.y,z:gestureInfo.targetPose.z}:null;
     const action={id:'P-'+(++attackSequence),attackId:'P-'+attackSequence,type:type,data:data,start:gameTime,hand:hand,side:side,originX:player.x,originZ:player.z,hitDone:false,counterChecked:false,countered:false,gestureSpeed:gestureInfo.speed,bodyBoost:TUNING_INPUT.ROT_POWER*turnK+leanK,bodyTurn:turnK,recoveryExtra:recoveryExtra,recoveryAt:null,startPose:{x:previewPose.x*sign,y:previewPose.y,z:previewPose.z},targetPose:targetPose,targetZone:gestureInfo.targetZone|| (data.zone==='head'?'HEAD':'TORSO'),aimQuality:gestureInfo.aimQuality||0,reachIntent:gestureInfo.reachIntent||0};
     if(!assignHandAction(player.handActions,hand,action,{bodyLocked:bodyLocks()}))return;
+    action.comboStep=cb.step;action.comboFinisher=cb.finisher;action.rushed=cb.rushed;action.comboAim=cb.auto;if(!cb.rushed)comboOnStart(hand,cb);
+    if(cb.auto||cb.finisher||cb.rushed)logEvt('combo_punch',{hand:hand,kind:type,step:cb.step+1,fin:cb.finisher,auto:cb.auto,rushed:cb.rushed,dist:+distanceXZ().toFixed(2)});
+    if(cb.rushed&&!LAB.on)say('太急了：等上一拳打到再甩',.8);
     const resourceRequest=createResourceRequest({
       requestId:'player:'+simTick+':'+action.attackId+':ATTACK_COST',
       actorId:player.id,simTick,source:'ATTACK_COMMIT',resource:'STAMINA',delta:-staminaCost
@@ -2083,7 +2111,7 @@ async function boot(systems){
     const targetProxy=targetZone==='TORSO'
       ?{start:enemy.root.localToWorld(enemy.collisionTorsoCapsule.start.clone()),end:enemy.root.localToWorld(enemy.collisionTorsoCapsule.end.clone()),radius:enemy.collisionTorsoCapsule.radius}
       :{start:target,end:target,radius:targetRadius};
-    const targetCollision=sweptSphereIntersectsCapsule(sweep,targetProxy);
+    let targetCollision=sweptSphereIntersectsCapsule(sweep,targetProxy);
     const armIntercept=findEnemyArmIntercept(from,to);
     const targetTime=targetCollision.intersects?gameTime-stepSeconds+targetCollision.contactFraction*stepSeconds:gameTime;
     if(armIntercept&&(!targetCollision.intersects||armIntercept.contactFraction<=targetCollision.contactFraction)){
@@ -2097,7 +2125,7 @@ async function boot(systems){
         strength:.44
       },outcome=>{
         enemy.openingTimer=.12;
-        inputDebug.enemyBlocks=(inputDebug.enemyBlocks||0)+1;logEvt('enemy_block',{punch:action.type,by:'arm'});
+        comboReset();inputDebug.enemyBlocks=(inputDebug.enemyBlocks||0)+1;logEvt('enemy_block',{punch:action.type,by:'arm'});
         damageEnemyGuard(action);
         if(enemy.state==='guard'&&Math.random()<DIFF.punishWhiff*.6)enemy.cooldown=Math.min(enemy.cooldown,.05);
         emitPresentationEvent('BLOCKED',{source:'player',target:'enemy',zone:'guard',strength:.48,position:armIntercept.position,direction:new THREE.Vector3().subVectors(armIntercept.position,from),attackType:action.type,attackId:outcome.attackId,outcomeId:outcome.outcomeId});
@@ -2119,7 +2147,7 @@ async function boot(systems){
           if(Math.random()<DIFF.punishWhiff){enemy.cooldown=0;enemy.comboLeft=0;}
           emitPresentationEvent('BLOCKED',{source:'player',target:'enemy',zone:'guard',strength:.48,position:target,direction:new THREE.Vector3().subVectors(target,from),attackType:action.type,attackId:outcome.attackId,outcomeId:outcome.outcomeId});
           say('對手擋住了'+(repeat?'（同一拳太多次）':''),.7);
-          inputDebug.enemyBlocks=(inputDebug.enemyBlocks||0)+1;logEvt('enemy_block',{punch:action.type});
+          comboReset();inputDebug.enemyBlocks=(inputDebug.enemyBlocks||0)+1;logEvt('enemy_block',{punch:action.type});
           damageEnemyGuard(action);
         });
         return true;
@@ -2133,6 +2161,8 @@ async function boot(systems){
       {from,to,radius:PLAYER_GLOVE_HIT_RADIUS*1.22},
       {...targetProxy,radius:targetProxy.radius*1.22}
     ):null;
+    // v24：組合拳自動選的拳（勾拳、上勾拳、重擊）有瞄準輔助——原本只會「擦過」的距離算打中（量到自動勾拳一半以上只擦過）
+    if(!targetCollision.intersects&&action.comboAim&&glanceCollision&&glanceCollision.intersects)targetCollision=glanceCollision;
     if(!targetCollision.intersects){
       if(!action.glanceDone&&glanceCollision&&glanceCollision.intersects){
         action.glanceDone=true;
@@ -2171,12 +2201,13 @@ async function boot(systems){
       ?(.50*stepDrive+.22*turnDrive+.13*armDrive+.15*bodyDrive)
       :(.16*stepDrive+.14*turnDrive+.55*armDrive+.15*bodyDrive);
     const impulseIndex=.55+.45*drive;
-    const damage=Math.max(1,Math.round(d.damage*impulseIndex*rangeFactor*opening*staminaFactor*fatiguePerformance(player).armPowerMultiplier*(1-d.guardBypass)*weakpointFactor*(1+(action.bodyBoost||0))));
+    const damage=Math.max(1,Math.round(d.damage*impulseIndex*rangeFactor*opening*staminaFactor*fatiguePerformance(player).armPowerMultiplier*(1-d.guardBypass)*weakpointFactor*(1+(action.bodyBoost||0))*(action.comboFinisher?1+TUNING_INPUT.COMBO_FINISH:1)*(action.rushed?TUNING_INPUT.COMBO_RUSH_K:1)));
     const impactZone=targetZone==='HEAD'?'head':'body';
     queuePlayerCollisionContact({
       attackId,attackerId:'player',targetId:'enemy',type:'CLEAN_HIT',contactTime:targetTime,
       details:{zone:targetZone,faceRegion:faceRegion||undefined,damage,postureDamage:Math.round(damage*.35),balanceDamage:Math.round(damage*.25),injuryDelta:1},position:contactPoint,direction:hitDirection,attackType:action.type,strength:clamp(damage/22,.2,1)
     },(outcome,context)=>{
+      const comboFin=comboOnCleanHit(action);
       enemy.openingTimer=.45;enemy.reactionKind='hit';enemy.reactionSide=target.x>=enemy.root.position.x?1:-1;
       applyImpactState('enemy',{outcomeId:outcome.outcomeId,zone:impactZone,faceRegion,direction:hitDirection,impactScore:damage/22});
       if(isCounter)enemy.counterUntil=0;
@@ -2205,7 +2236,8 @@ async function boot(systems){
       }
       // 命中慢動作：力量越大越慢、越久；打中臉再久一點
       {const kk=clamp(damage/16,.25,1.1);hitSlow(TUNING_INPUT.HITSTOP_MS*(1.5+1.5*kk)*(targetZone==='HEAD'?1.15:1),clamp(.30-.20*kk,.08,.30));}
-      logEvt('clean_hit',{punch:action.type,damage,enemyState:targetState,zone:targetZone,counter:isCounter});
+      if(comboFin){fxBanner('組合拳！','counter');buzz([30,30,90]);hitSlow(TUNING_INPUT.HITSTOP_MS*3.2,.12);}
+      logEvt('clean_hit',{punch:action.type,damage,enemyState:targetState,zone:targetZone,counter:isCounter,fin:comboFin});
       emitPresentationEvent('CLEAN_HIT',{source:'player',target:'enemy',zone:targetZone,faceRegion:faceRegion||null,strength:clamp(damage/22,.2,1),position:contactPoint,direction:hitDirection,attackType:action.type,attackId:outcome.attackId,outcomeId:outcome.outcomeId,damage:damage,counter:isCounter});
     });
     return true;
@@ -2702,7 +2734,10 @@ async function boot(systems){
       if(TUNING_INPUT.BUFFER_MS>0&&!canStartHandAction(player.handActions,f.hand,{bodyLocked:bodyLocks()})){
         // v15：閃身／下潛中甩出的拳記到閃完那一刻（閃過反擊），不再過 0.15 秒就丟掉
         const a=player.action,dodgeLeft=a&&!a.free&&['slip','duck'].includes(a.type)?Math.max(0,(a.start+a.duration-gameTime)*1000/tutTimeScale()):0;
-        f.expire=performance.now()+TUNING_INPUT.BUFFER_MS+dodgeLeft;bufferedFlicks.push(f);}
+        // v24：組合拳進行中，同一隻手的下一拳等手收回來再出（左、右、左的第三拳），不再過 0.15 秒就丟掉；每隻手只記最新的一拳
+        const comboWait=!LAB.on&&COMBO.count>0&&player.handActions[f.hand]&&gameTime-COMBO.lastStartAt<=TUNING_INPUT.COMBO_GAP?TUNING_INPUT.COMBO_BUFFER_MS:0;
+        if(comboWait)for(let i=bufferedFlicks.length-1;i>=0;i--)if(bufferedFlicks[i].hand===f.hand)bufferedFlicks.splice(i,1);
+        f.expire=performance.now()+TUNING_INPUT.BUFFER_MS+dodgeLeft+comboWait;bufferedFlicks.push(f);}
       else startAttack(f.info,f.hand,simTick);
     }
     for(let i=bufferedFlicks.length-1;i>=0;i--){
@@ -3399,6 +3434,10 @@ async function boot(systems){
     HITSTOP_MS:70,BUFFER_MS:150,PARRY_MS:150,PARRY_COOLDOWN:.4,
     // v18：PUNCH_TIME＝出拳動作時間倍率（越小越快）；HAPTIC＝命中震動（1 開 0 關）
     PUNCH_TIME:.75,HAPTIC:1,PARRY_STILL:3,
+    // v24 智慧組合拳：破綻中左右手輪流甩「直拳」，遊戲依連中的拳數接成 直拳→直拳→勾拳（簡單再接上勾拳），最後一拳＝重擊。
+    // COMBO_ASSIST 0＝關（拳種全部自己甩）；COMBO_GAP＝上一拳打中後幾秒內要接下一拳；COMBO_MIN_MS＝兩次放開間隔短於這個＝太急（軟拳、組合中斷）；
+    // COMBO_FINISH＝最後一拳的傷害加成；COMBO_RUSH_K＝太急那一拳的傷害倍率
+    COMBO_ASSIST:1,COMBO_GAP:.9,COMBO_MIN_MS:220,COMBO_FINISH:.25,COMBO_RUSH_K:.75,COMBO_BUFFER_MS:700,
     // v21 走路：兩指一起往同方向拖＝慢走（各指至少 WALK_EACH、平均至少 WALK_MIN 毫米，維持 WALK_HOLD_MS 才起步，快甩不算；往回拉到最遠處的 WALK_BACK 成就停）；
     // 兩指都在移動區＝快走；任一指滑出移動區超過 MZ_EXIT_MM 就回護架（0＝放開才結束）；WALK_GLOVE 1＝走路時拳套照樣跟拇指
     // v22 擋下給不給破綻：0＝不給（只有閃過、招架、他打空、破防才有破綻）；1＝v18～v21 的舊規則
@@ -3757,7 +3796,8 @@ async function boot(systems){
           inputDebug.punches++;
           const L=PX_PER_MM/390;// 換回舊的「短邊比例」單位給戰鬥系統（以 390px 短邊為基準）
           logEvt('punch',{hand:t.hand,kind:type,mm:+dist.toFixed(2),layer:guardLayer(n0.y),moving:gameTime-lastWalkT<2});
-          pendingFlicks.push({hand:t.hand,info:{forceType:type,dx:d.dx*L,dy:-d.dy*L,length:dist*L,duration:TUNING_INPUT.PUNCH_WINDOW_MS,speed:dist*L/(TUNING_INPUT.PUNCH_WINDOW_MS/1000),curve:1,targetPose:null,targetZone:null,aimQuality:.55,reachIntent:.55,bodyTurn:gyroBodyTurn(t.hand,type)}});
+          const rushed=!LAB.on&&now-COMBO.lastReleaseMs<TUNING_INPUT.COMBO_MIN_MS;COMBO.lastReleaseMs=now;
+          pendingFlicks.push({hand:t.hand,info:{rushed:rushed,forceType:type,dx:d.dx*L,dy:-d.dy*L,length:dist*L,duration:TUNING_INPUT.PUNCH_WINDOW_MS,speed:dist*L/(TUNING_INPUT.PUNCH_WINDOW_MS/1000),curve:1,targetPose:null,targetZone:null,aimQuality:.55,reachIntent:.55,bodyTurn:gyroBodyTurn(t.hand,type)}});
         }
       }
     }
@@ -4375,8 +4415,8 @@ async function boot(systems){
         debugGyroEff:function(){return gyroEffAngle();},
         // 真人模擬評測用：只讀狀態，不改遊戲
         debugKnock:function(who){if(!canKnockdown(who))return false;if(who==='enemy'){enemy.hp=0;enemy.state='ko';}else player.hp=0;startKnockdown(who);return true;},
-        debugHuman:function(){const L=LAB.on?currentLesson():null;return {hpE:enemy.hp,hpP:player.hp,kd:KD.active?KD.active.who:null,kdE:KD.enemy,kdP:KD.player,opp:OPP_KEY,t:gameTime,es:enemy.state,et:enemy.stateTimer,side:enemy.attackSide,kind:enemy.attackType,feint:!!enemy.feinting,resolved:!!enemy.attackResolved,hold:tutHold?{need:tutHold.need,dir:tutHold.dir}:null,slow:LAB.on&&gameTime<tutSlowUntil,open:openCueOn,act:player.action?player.action.type:null,lesson:L?L.id:null,goal:L?Math.floor(Number(L.goal())||0):0,need:L?L.need:0,hp:player.hp,ehp:enemy.hp,started:gameStarted,ended:gameEnded,gyro:TUNING_INPUT.GYRO_ON&&isCalibrated(gyroState)?1:0,lat:gyroPose.lateral,drop:gyroPose.drop,nEv:PLAY_LOG.length};},
-        debugEvents:function(i){return PLAY_LOG.slice(i).map(function(e){return {type:e.type,lag:e.lag,held:e.held,n:e.n,gaps:e.gaps,kind:e.kind,dir:e.dir,src:e.src,hand:e.hand,mm:e.mm,why:e.why,dodge:e.dodge,zone:e.zone,counter:e.counter,ok:e.ok,need:e.need,did:e.did,lead:e.lead,late:e.late,who:e.who,damage:e.damage};});},
+        debugHuman:function(){const L=LAB.on?currentLesson():null;return {combo:COMBO.count,assist:comboAssistOn(),hpE:enemy.hp,hpP:player.hp,kd:KD.active?KD.active.who:null,kdE:KD.enemy,kdP:KD.player,opp:OPP_KEY,t:gameTime,es:enemy.state,et:enemy.stateTimer,side:enemy.attackSide,kind:enemy.attackType,feint:!!enemy.feinting,resolved:!!enemy.attackResolved,hold:tutHold?{need:tutHold.need,dir:tutHold.dir}:null,slow:LAB.on&&gameTime<tutSlowUntil,open:openCueOn,act:player.action?player.action.type:null,lesson:L?L.id:null,goal:L?Math.floor(Number(L.goal())||0):0,need:L?L.need:0,hp:player.hp,ehp:enemy.hp,started:gameStarted,ended:gameEnded,gyro:TUNING_INPUT.GYRO_ON&&isCalibrated(gyroState)?1:0,lat:gyroPose.lateral,drop:gyroPose.drop,nEv:PLAY_LOG.length};},
+        debugEvents:function(i){return PLAY_LOG.slice(i).map(function(e){return {dist:e.dist,t:e.t,step:e.step,fin:e.fin,auto:e.auto,rushed:e.rushed,punch:e.punch,type:e.type,lag:e.lag,held:e.held,n:e.n,gaps:e.gaps,kind:e.kind,dir:e.dir,src:e.src,hand:e.hand,mm:e.mm,why:e.why,dodge:e.dodge,zone:e.zone,counter:e.counter,ok:e.ok,need:e.need,did:e.did,lead:e.lead,late:e.late,who:e.who,damage:e.damage};});},
         // v15 S2：強制對手出某一拳；量出拳手肘角、兩膝角、拳套與玩家頭的位置（對手本地座標）
         debugForceAttack:function(type,side,noGuardStop){window.__forceAttack=type?{type,side:side||1}:null;window.__noGuardStop=!!(type&&noGuardStop);},
         debugImpactPose:function(){return enemy.lastImpactPose||null;},

@@ -823,18 +823,51 @@ try{
       await p3.waitForTimeout(900);await p3.evaluate(()=>{window.__fightRuntime.debugPlace(1.7);});await p3.waitForTimeout(200);
       i0=await nEv();
       // 雲端瀏覽器每次觸控指令都有延遲，甩不到真人的速度 → 這一段把「每下最多隔多久」放寬到 0.8 秒，只驗流程；速度門檻由上一項（慢慢打不觸發）把關
-      await p3.evaluate(()=>{window.__fightLab.TUNING_SKILL.WHIP_GAP=.8;});
+      await p3.evaluate(()=>{window.__fightLab.TUNING_SKILL.WHIP_GAP=.8;window.__fightLab.TUNING_SKILL.AGI=1;});
       for(let i=0;i<5;i++){await fl(i%2?200:640,40+i);await p3.waitForTimeout(50);}
-      await p3.waitForTimeout(1500);e1=await evs(i0);const hw=await hum();await p3.evaluate(()=>{window.__fightLab.TUNING_SKILL.WHIP_GAP=.26;});
+      await p3.waitForTimeout(700);const aimOn=await p3.evaluate(()=>{const a=document.getElementById('whipAim');return !!a&&!a.hidden&&a.getBoundingClientRect().width>20&&a.children.length>=2;});
+      await p3.waitForTimeout(800);e1=await evs(i0);const hw=await hum();
       console.log("INFO  v28 whip "+JSON.stringify({ev:e1.map(e=>e.type+(e.n?":"+e.n:"")+(e.name?":"+e.name:"")),ki:hw.ki,open:hw.open,es:hw.es}));
       check("v28：氣滿時左右手快甩五下＝閃電五連鞭（前兩下出拳、後三下起手式）",e1.some(e=>e.type==='skill'&&e.name==='閃電五連鞭')&&e1.filter(e=>e.type==='whip_charge').length===3&&e1.filter(e=>e.type==='enemy_block'||e.type==='clean_hit'||e.type==='whiff').length<=2);
-      check("v28：五連鞭連打五下、最後一下破防、氣歸零",e1.filter(e=>e.type==='whip_hit'&&e.ok).length===5&&hw.ki===0&&e1.some(e=>e.type==='guard_break'));
+      check("v29：五連鞭準度拉滿時五下都碰到（打在護架上＝削護架）、破防、氣歸零",e1.filter(e=>e.type==='whip_hit'&&e.ok).length===5&&e1.some(e=>e.type==='whip_hit'&&e.res==='block')&&hw.ki===0&&e1.some(e=>e.type==='guard_break'));
+      check("v29：五連鞭發動後畫面上有靶心，落點一個一個標出來",aimOn);
+      // 散布放到很大＝幾乎都打不準 → 碰不到三下，不破防（招式不保證結果）
+      await p3.evaluate(()=>window.__fightRuntime.debugFreezeEnemy(false));await p3.waitForTimeout(1500);await p3.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(true);window.__fightRuntime.debugPlace(1.7);window.__fightRuntime.debugKi(100);window.__fightLab.TUNING_SKILL.AGI=0;window.__fightLab.TUNING_SKILL.WHIP_SCATTER=4;});await p3.waitForTimeout(600);
+      i0=await nEv();
+      for(let i=0;i<5;i++){await fl(i%2?200:640,60+i);await p3.waitForTimeout(50);}
+      await p3.waitForTimeout(1600);e1=await evs(i0);
+      console.log("INFO  v29 whip scatter "+JSON.stringify(e1.filter(e=>e.type.startsWith('whip_')).map(e=>e.type+":"+(e.res||e.n))));
+      check("v29：五連鞭打不準（散布很大）＝碰不到三下，不靠五連鞭破防",e1.some(e=>e.type==='skill')&&e1.filter(e=>e.type==='whip_hit'&&e.ok).length<3);
+      await p3.evaluate(()=>{window.__fightLab.TUNING_SKILL.WHIP_GAP=.26;window.__fightLab.TUNING_SKILL.WHIP_SCATTER=.36;});
       await p3.evaluate(()=>window.__fightRuntime.debugFreezeEnemy(false));await p3.waitForTimeout(1500);await p3.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(true);window.__fightRuntime.debugPlace(1.7);});await p3.waitForTimeout(600);
       i0=await nEv();
       for(let i=0;i<5;i++){await fl(i%2?200:640,50+i);await p3.waitForTimeout(50);}
       await p3.waitForTimeout(1200);e1=await evs(i0);
       check("v28：氣沒滿時快甩五下＝普通（太急的）拳，不會放大招",!e1.some(e=>e.type==='skill'||e.type==='whip_charge'||e.type==='whip_hit'));
       await p3.waitForTimeout(800);
+    }
+    // v29：浪子踢球（墊步前衝時撞到對手；護架＝撞開，破綻＝撞進肝臟）
+    {
+      const push=async id=>{await tp("touchStart",[[150,300,id],[690,300,id+1]]);await p3.waitForTimeout(260);for(let i=1;i<=4;i++){await tp("touchMove",[[150,300-i*22,id],[690,300-i*22,id+1]]);await p3.waitForTimeout(16);}await p3.waitForTimeout(120);await tp("touchEnd",[]);};
+      const hum=()=>p3.evaluate(()=>window.__fightRuntime.debugHuman());
+      await p3.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(true);window.__fightRuntime.debugPlace(3.2);});await p3.waitForTimeout(1300);
+      const d0=(await hum()).dist;i0=await nEv();await push(70);await p3.waitForTimeout(500);e1=await evs(i0);
+      console.log("INFO  v29 far step "+JSON.stringify({ev:e1.map(e=>e.type+(e.res?":"+e.res:"")),dist:[d0,(await hum()).dist]}));
+      check("v29：離得遠墊步＝只是往前，不會出浪子踢球",e1.some(e=>e.type==='step')&&!e1.some(e=>e.type==='ram'));
+      await p3.evaluate(()=>{window.__fightRuntime.debugPlace(1.7);});await p3.waitForTimeout(900);
+      const g0=(await hum()).eg;i0=await nEv();await push(72);await p3.waitForTimeout(500);e1=await evs(i0);const h1=await hum();
+      console.log("INFO  v29 ram "+JSON.stringify({ev:e1.map(e=>e.type+(e.res?":"+e.res:"")+(e.name?":"+e.name:"")),guard:[g0,h1.eg],dist:h1.dist}));
+      check("v29：貼近後墊步撞上舉著護架的對手＝浪子踢球，撞開護架（削護架、把他頂退）",e1.some(e=>e.type==='skill'&&e.name==='浪子踢球')&&e1.some(e=>e.type==='ram'&&e.res==='guard')&&h1.eg<g0);
+      // 對手凍結時每一格都被拉回護架，破防的硬直留不住 → 護架快破時改成「不凍結、但 4 秒內不出拳」，再撞兩次：第一次撞破，第二次撞進肝臟
+      let liver=false,cap0=(await hum()).ecap;
+      i0=await nEv();
+      for(let k=0;k<5&&(await hum()).eg>25;k++){await p3.waitForTimeout(330);await push(74+k*2);}
+      await p3.evaluate(()=>window.__fightRuntime.debugFreezeEnemy(false,4));
+      for(let k=0;k<3&&!liver;k++){await p3.waitForTimeout(330);await push(86+k*2);await p3.waitForTimeout(60);liver=(await evs(i0)).some(e=>e.type==='ram'&&e.res==='liver');}
+      const cap1=(await hum()).ecap;
+      console.log("INFO  v29 ram liver "+JSON.stringify({liver,cap:[cap0,cap1],ev:(await evs(i0)).filter(e=>e.type==='ram'||e.type==='guard_break'||e.type==='enemy_attack').map(e=>e.type+(e.res?":"+e.res:""))}));
+      check("v29：護架被撞破後再撞＝撞進肝臟，扣對手體能上限",liver&&cap1<cap0);
+      await p3.evaluate(()=>window.__fightRuntime.debugFreezeEnemy(false));await p3.waitForTimeout(1500);await p3.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(true);window.__fightRuntime.debugPlace(1.7);});await p3.waitForTimeout(800);
     }
     // v26：三戰兩勝＋耐力上限（對手凍結＝一直舉著護架）
     {

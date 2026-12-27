@@ -306,7 +306,7 @@ async function suiteMatch(){
   out.matches=[];const strat=process.env.STRAT||"dodge";out.strategy=strat;
   for(const diff of (OPT||"easy,normal").split(","))for(let k=0;k<N;k++){
     const S=await session(diff);if(strat==="dodge")await S.gyroOn();
-    if(process.env.SIDESTEP!=="0")await S.page.evaluate(()=>{window.__fightLab.TUNING_INPUT.E_SIDESTEP=1;});await S.page.click("#startBtn");await sleep(600);const T0=Date.now();let lastOpen=false,plan=null,dodges=0,mashN=0;const useSkill=process.env.SKILL!=="0",useBear=process.env.BEAR==="1";
+    if(process.env.SIDESTEP!=="0")await S.page.evaluate(()=>{window.__fightLab.TUNING_INPUT.E_SIDESTEP=1;});await S.page.click("#startBtn");await sleep(600);const T0=Date.now();let lastOpen=false,plan=null,dodges=0,mashN=0;const useSkill=process.env.SKILL!=="0",useBear=+(process.env.BEAR||0),useRam=process.env.RAM==="1";
     await S.press("L");await S.press("R");
     const combo=async()=>{const n=2+(rnd()<.75?1:0)+(rnd()<.35?1:0);let h=rnd()<.5?"L":"R";
       for(let j=0;j<n;j++){const s2=await S.st();if(!s2.open&&j>0)break;await S.flick(h,0);await sleep(nv(P.between,60,900)*.5);h=h==="L"?"R":"L";}
@@ -315,7 +315,7 @@ async function suiteMatch(){
     const whip=async()=>{let h=rnd()<.5?"L":"R";for(let j=0;j<5;j++){await S.fastFlick(h);await sleep(nv([30,12],10,70));h=h==="L"?"R":"L";}
       const t1=Date.now();while(Date.now()-t1<1600){const s2=await S.st();if(!s2.whip&&s2.open){await sleep(rt()*.5);await combo();break;}await sleep(16);}
       await S.press("L");await S.press("R");};
-    const strike=async s2=>{if(useSkill&&s2.ki>=100)await whip();else await combo();};
+    const strike=async s2=>{if(useRam){await S.swipe2(0,-1);await sleep(60);}if(useSkill&&s2.ki>=100)await whip();else await combo();};
     for(;;){
       const s=await S.st();if(Date.now()-T0>330000)break;
       if(s.ended){if(s.over)break;
@@ -334,7 +334,9 @@ async function suiteMatch(){
           plan.done=true;dodges++;
           const duck=s.kind==="hook",dur=nv(P.tiltDur,90,700);let d=-Math.sign(s.side||1);if(!duck&&rnd()<P.wrongDir)d=-d;
           if(useBear&&!duck&&s.stam>30){// v28：狗熊哆嗦毛：不看方向，連續左右急翻三下
-            const a=nv(P.tilt,12,35),q=Math.min(dur,170);for(const sg of [d,-d,d]){await S.tiltTo(sg*a,0,q);await sleep(q+15);}
+            // BEAR=1：亂晃（不看對手出哪一手，一直搖）；2：看對手出手，最後停在閃身步會閃的那一邊；3：最後停在另一邊（對照）
+            const a=nv(P.tilt,12,35),q=Math.min(dur,170),e=useBear===3?-d:d,seq=useBear===1?(rnd()<.5?[1,-1,1,-1,1,-1]:[-1,1,-1,1,-1,1]):[e,-e,e];
+            for(const sg of seq){await S.tiltTo(sg*a,0,q);await sleep(q+15);}if(useBear!==1)await sleep(250);
           }else{
           if(duck)await S.tiltTo(gauss()*2,nv(P.duckTilt,8,40),dur*.9);else await S.tiltTo(d*nv(P.tilt,5,35),0,dur);
           await sleep(dur);}
@@ -351,12 +353,42 @@ async function suiteMatch(){
     await sleep(2300);
     const s=await S.st(),ev=await S.events(0),c=t=>ev.filter(e=>e.type===t).length;
     const card=await S.page.evaluate(()=>{const c=document.getElementById("card");const g=/評價 ([SABCD])/.exec(c.textContent);return {title:(c.querySelector("h1")||{}).textContent||"",grade:g?g[1]:""};});
-    out.matches.push({diff,strat,opp:s.opp,score:s.pw+":"+s.ew,rounds:(s.rounds||[]).map(r=>({w:r.won===true?"W":r.won===false?"L":"D",sec:r.sec,thrown:r.thrown,landed:r.landed,cap:Math.round(r.cap),ecap:Math.round(r.eCap)})),kd:s.kdE,kdTaken:s.kdP,late:ev.filter(e=>e.type==="evaded"&&e.late).length,tl:process.env.TL?ev.filter(e=>/^(whiff|punch|clean_hit|combo_punch|combo_finish|enemy_block|evaded|opening|knockdown|getup|enemy_attack)$/.test(e.type)).slice(0,90).map(e=>(e.t!=null?(+e.t).toFixed(2):"?")+" "+e.type+" "+(e.kind||e.punch||"")+(e.hand?" "+e.hand:"")+(e.step?" s"+e.step:"")+(e.dist?" d"+e.dist:"")):undefined,whips:ev.filter(e=>e.type==="skill"&&e.name==="閃電五連鞭").length,whipHits:ev.filter(e=>e.type==="whip_hit"&&e.ok).length,whipTry:c("whip_charge"),bears:c("bear"),kiFull:c("ki_full"),finishers:c("combo_finish"),finTried:ev.filter(e=>e.type==="combo_punch"&&e.fin).length,rushed:ev.filter(e=>e.type==="combo_punch"&&e.rushed).length,kinds:ev.filter(e=>e.type==="clean_hit").reduce((m,e)=>{m[e.punch]=(m[e.punch]||0)+1;return m;},{}),leads:ev.filter(e=>e.type==="evaded").map(e=>e.lead),result:card.title,grade:card.grade,sec:Math.round((Date.now()-T0)/1000),hp:Math.round(s.hp),ehp:Math.round(s.ehp),dodges,evaded:c("evaded"),blocked:c("player_block")+c("arm_block"),punches:c("punch"),noPunch:c("release_no_punch"),landed:c("clean_hit"),enemyBlock:c("enemy_block"),taken:c("hit_taken"),openings:c("opening"),fps:await S.fps(),errors:S.errors.slice(0,2)});
+    out.matches.push({diff,strat,opp:s.opp,score:s.pw+":"+s.ew,rounds:(s.rounds||[]).map(r=>({w:r.won===true?"W":r.won===false?"L":"D",sec:r.sec,thrown:r.thrown,landed:r.landed,cap:Math.round(r.cap),ecap:Math.round(r.eCap)})),kd:s.kdE,kdTaken:s.kdP,late:ev.filter(e=>e.type==="evaded"&&e.late).length,tl:process.env.TL?ev.filter(e=>/^(whiff|punch|clean_hit|combo_punch|combo_finish|enemy_block|evaded|opening|knockdown|getup|enemy_attack)$/.test(e.type)).slice(0,90).map(e=>(e.t!=null?(+e.t).toFixed(2):"?")+" "+e.type+" "+(e.kind||e.punch||"")+(e.hand?" "+e.hand:"")+(e.step?" s"+e.step:"")+(e.dist?" d"+e.dist:"")):undefined,whips:ev.filter(e=>e.type==="skill"&&e.name==="閃電五連鞭").length,whipHits:ev.filter(e=>e.type==="whip_hit"&&e.ok).length,whipTry:c("whip_charge"),bears:c("bear"),bearEv:ev.filter(e=>e.type==="evaded"&&e.dodge==="bear").length,armBlock:c("arm_block"),hitTaken:c("hit_taken"),rams:ev.filter(e=>e.type==="ram").map(e=>e.res).join(","),whipRes:ev.filter(e=>e.type==="whip_end").map(e=>e.n).join(","),kiFull:c("ki_full"),finishers:c("combo_finish"),finTried:ev.filter(e=>e.type==="combo_punch"&&e.fin).length,rushed:ev.filter(e=>e.type==="combo_punch"&&e.rushed).length,kinds:ev.filter(e=>e.type==="clean_hit").reduce((m,e)=>{m[e.punch]=(m[e.punch]||0)+1;return m;},{}),leads:ev.filter(e=>e.type==="evaded").map(e=>e.lead),result:card.title,grade:card.grade,sec:Math.round((Date.now()-T0)/1000),hp:Math.round(s.hp),ehp:Math.round(s.ehp),dodges,evaded:c("evaded"),blocked:c("player_block")+c("arm_block"),punches:c("punch"),noPunch:c("release_no_punch"),landed:c("clean_hit"),enemyBlock:c("enemy_block"),taken:c("hit_taken"),openings:c("opening"),fps:await S.fps(),errors:S.errors.slice(0,2)});
     await S.ctx.close();
   }
 }
+// ===== 四、哆嗦毛實驗（v29）：先搖起來，再讓對手出指定的拳，看拳到的時候實際閃不閃得掉 =====
+// 晃法：none＝不晃（對照）；random＝一直亂晃；away／toward＝看到對手起手後停在某一邊不動
+async function suiteBear(){
+  const diff=OPT||"normal",S=await session(diff);await S.gyroOn();await S.page.click("#startBtn");await sleep(700);
+  await S.press("L");await S.press("R");out.bear={diff,cells:{}};
+  for(const type of (process.env.TYPES||"jab,hook,body").split(","))for(const mode of (process.env.MODES||"none,random,away,toward").split(",")){
+    const cell={n:0,evaded:0,hit:0,arm:0,other:0};out.bear.cells[type+"/"+mode]=cell;
+    for(let k=0;k<N;k++){
+      const side=rnd()<.5?1:-1;
+      await S.page.evaluate(([type,side])=>{const R=window.__fightRuntime,L=window.__fightLab;R.debugFreezeEnemy(true);R.debugPlace(1.7);L.SKILL.bearSeen=0;L.SKILL.bearReadyAt=0;L.SKILL.flips.length=0;window.__forceAttack={type,side};},[type,side]);
+      await S.tiltTo(0,0,200);await sleep(900);
+      const i0=(await S.st()).nEv,a=nv(P.tilt,12,35),q=nv([150,25],110,220);let sg=rnd()<.5?1:-1,released=false,held=false,t0=Date.now(),res=null;
+      while(Date.now()-t0<4200&&!res){
+        const s=await S.st();
+        if(!released&&(mode==="none"?Date.now()-t0>300:s.bear)){released=true;await S.page.evaluate(()=>window.__fightRuntime.debugFreezeEnemy(false));}
+        if(mode!=="none"&&!held){
+          if(released&&(mode==="away"||mode==="toward")&&s.es==="windup"&&s.et<=.32){held=true;const d=(mode==="away"?-1:1)*side;if(sg!==d){await S.tiltTo(d*a,0,q);}}   // 拳快到了：晃到指定那一邊停住
+          else{sg=-sg;await S.tiltTo(sg*a,0,q);await sleep(q+12);}
+        }else await sleep(20);
+        const ev=await S.events(i0),e=ev.find(e=>e.type==="evaded"||e.type==="hit_taken"||e.type==="arm_block"||e.type==="player_block"||e.type==="parry");
+        if(e)res=e.type==="evaded"?"evaded":e.type==="hit_taken"?"hit":"arm";
+        else if(released&&s.es==="recover"&&s.resolved)res="other";
+      }
+      cell.n++;cell[res||"other"]++;
+      if(process.env.HDEBUG){const ev=await S.events(i0),z=await S.st();console.error(type,mode,side,res,"sway",z.sway,"bear",z.bear,ev.filter(e=>!/skill|slip|tired|parry_window/.test(e.type)).map(e=>e.type+(e.dodge?":"+e.dodge:"")+(e.sw!=null?"[sw "+e.sw+" br "+e.br+"]":"")+"@"+e.t).join(" "));}
+    }
+  }
+  await S.ctx.close();
+}
 try{
-  if(SUITE==="gestures")await suiteGestures(false);
+  if(SUITE==="bear")await suiteBear();
+  else if(SUITE==="gestures")await suiteGestures(false);
   else if(SUITE==="gyro")await suiteGestures(true);
   else if(SUITE==="lessons")await suiteLessons();
   else if(SUITE==="match")await suiteMatch();

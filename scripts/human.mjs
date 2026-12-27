@@ -193,19 +193,20 @@ async function suiteGestures(gyro){
         await ready(2.0);const h=i%2?"L":"R",e0=await S.pos();
         await S.animate1(h,gauss()*1.2,(i%4<2?-1:1)*nv([8,2],5,13),nv([380,80],220,700));await sleep(600);const e1=await S.pos();
         add("單指拖高低護架（不該走）",dist(e0,e1)<.03,"走了 "+dist(e0,e1).toFixed(2)+" 公尺");
-        // 兩指都滑進下方中間＝快走；一指滑出去→回護架；0.2 秒後另一指甩＝出拳
+        // v25：一指滑到下方中間停住＝鎖定成搖桿；另一手護架。推了會走；滑出小框也不解除；另一手甩＝照常出拳；放開才解除
         await ready(2.4);const f0=await S.pos();
-        const LX=(W*.5-W*.11-W*.17)/MM,RX=(W*.5+W*.11-W*.83)/MM,DY=(H*.86-H*.72)/MM;
-        await S.animate([{h:"L",dx:LX+gauss(),dy:DY+gauss(),t0:0,dur:nv([420,80],260,700)},{h:"R",dx:RX+gauss(),dy:DY+gauss(),t0:Math.abs(gauss()*P.async),dur:nv([420,80],260,700)}],760);
-        await sleep(rt()*.6);// 滑進去會自然停一下再推
-        await S.animate2((i%2?1:-1)*nv([7,1.5],4,10),0,nv([300,60],180,500));await sleep(500);const f1=await S.pos();
-        add("兩指都滑進移動區＝快走",f1.movers.length===2&&dist(f0,f1)>.25,"movers="+f1.movers+" 走 "+dist(f0,f1).toFixed(2));
-        const j0=(await S.st()).nEv;
-        await S.rehome1("L",nv([380,80],240,650));const f2=await S.pos();
-        await sleep(nv([230,40],200,400));const j1=(await S.st()).nEv;await S.flick("R",0);await sleep(600);
-        const early=classify(await S.events(j0)).length-classify(await S.events(j1)).length,got=classify(await S.events(j1));
-        add("滑出移動區＝回護架（不鎖住、不誤出拳）",f2.movers===""&&early===0,"movers="+f2.movers+" 多出 "+early+" 個動作");
-        add("滑出移動區 0.2 秒後甩＝出拳",got.some(g=>/^(jab|hook|upper):R$/.test(g)),got.join("+")||"(沒反應)");
+        const mh=i%2?"R":"L",oh=mh==="L"?"R":"L",CX=((mh==="L"?W*.5-W*.08-W*.17:W*.5+W*.08-W*.83))/MM,DY=(H*.88-H*.72)/MM;
+        await S.animate([{h:mh,dx:CX+gauss(),dy:DY+gauss()*.6,t0:0,dur:nv([420,80],260,700)}],760);
+        await sleep(Math.max(260,rt()*.6));// 滑進去會自然停一下再推
+        const fl=await S.pos();
+        await S.animate1(mh,(i%4<2?1:-1)*nv([7,1.5],4,10),0,nv([300,60],180,500));await sleep(600);const f1=await S.pos();
+        add("一指滑到下方中間停住＝鎖定成搖桿，推了會走",fl.movers===mh&&f1.movers===mh&&dist(f0,f1)>.12,"鎖定="+fl.movers+" 走 "+dist(f0,f1).toFixed(2));
+        await S.animate1(mh,0,-nv([14,2],9,18),nv([300,60],180,500));await sleep(250);const f2=await S.pos();
+        add("滑出小框不解除（放開才解除）",f2.movers===mh,"movers="+f2.movers);
+        const j1=(await S.st()).nEv;await S.flick(oh,0);await sleep(600);const got=classify(await S.events(j1)),f3=await S.pos();
+        add("鎖定移動中，另一隻手甩＝照常出拳",got.some(g=>new RegExp("^(jab|hook|upper):"+oh+"$").test(g))&&f3.movers===mh,got.join("+")||"(沒反應)");
+        const j2=(await S.st()).nEv;await S.lift(mh);await sleep(350);const f4=await S.pos(),rel=classify(await S.events(j2)).filter(g=>!g.startsWith("nopunch"));
+        add("放開搖桿那根拇指＝解除、不出拳",f4.movers===""&&rel.length===0,"movers="+f4.movers+" "+rel.join("+"));
       }
       // 兩指只是按著 20 秒（手自然晃）：不該走
       await ready(2.0);const h0=await S.pos();await sleep(20000);const h1=await S.pos();
@@ -255,6 +256,11 @@ async function runLesson(id,gyro,maxMs){
       if(id==="inner"){await S.flick("R",0);await sleep(nv(P.between,60,900));}
       await S.rehome(nv([380,80],220,700));await sleep(250);continue;
     }
+    if(id==="combo"){// 組合拳課：對手不擋，左、右、左輪流甩（每拳隔約 0.33 秒；新手會有幾次甩太急）
+      await S.press("L");await S.press("R");await sleep(rt()*.5);
+      for(const h of ["L","R","L"]){await S.flick(h,0);await sleep(nv([330,70],170,560));await S.press(h);}
+      await sleep(800);continue;
+    }
     if(id==="break"){// 破防：連打他的護架，他出拳時按著擋
       await S.press("L");await S.press("R");
       if(s.es!=="windup"&&s.es!=="active"){const h=tries++%2?"L":"R";await S.flick(h,0);await sleep(nv(P.between,60,900)*.5);await S.press(h);}
@@ -283,7 +289,7 @@ async function runLesson(id,gyro,maxMs){
   await S.ctx.close();return r;
 }
 async function suiteLessons(){
-  const list=(OPT||"slip:thumb,slip:gyro,duck:thumb,duck:gyro,counter:gyro,break:thumb,walk:thumb,inner:thumb").split(",");out.lessons={};
+  const list=(OPT||"slip:thumb,slip:gyro,duck:thumb,duck:gyro,counter:gyro,combo:thumb,break:thumb,walk:thumb,inner:thumb").split(",");out.lessons={};
   for(const item of list){const [id,mode]=item.split(":");const runs=[];for(let k=0;k<N;k++)runs.push(await runLesson(id,mode==="gyro",75000));
     out.lessons[item]={pass:runs.filter(r=>r.passed).length+"/"+runs.length,runs};}
 }

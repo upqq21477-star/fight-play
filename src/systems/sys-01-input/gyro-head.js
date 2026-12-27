@@ -30,7 +30,8 @@ export const GYRO_HEAD_DEFAULTS = Object.freeze({
   viewPct: 100,        // 畫面跟著手機轉多少（100＝地平線跟真實世界一樣水平）
   invertRoll: false,
   invertPitch: false,
-  gravityLowPass: 0.25 // 只用重力備援時的低通係數（每筆）
+  gravityLowPass: 0.25, // 只用重力備援時的低通係數（每筆）
+  gravityTilt: true    // v25：左右歪只看重力方向（不受朝向漂移、轉身影響）
 });
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -120,6 +121,31 @@ export function gameAnglesFromRotation(v, effAngleDeg, cfg = GYRO_HEAD_DEFAULTS)
   if (cfg.invertRoll) rollRight = -rollRight;
   if (cfg.invertPitch) pitchDown = -pitchDown;
   return { rollRight, pitchDown, yaw };
+}
+
+/** 世界「上方」在手機座標裡的方向（單位向量）。和朝向（alpha）無關；靜止時等於 accelerationIncludingGravity 的方向。 */
+export function upInDevice(q) {
+  const { x, y, z, w } = q;
+  return { x: 2 * (x * z - y * w), y: 2 * (y * z + x * w), z: 1 - 2 * (x * x + y * y) };
+}
+
+/**
+ * v25：只用重力方向算歪斜（度）。u0＝中立時的上方向量、u1＝現在的。
+ *   rollRight：繞螢幕法線轉（像方向盤），上緣往右＝正。pitchDown：螢幕更朝上（上緣往外倒）＝正。
+ * 為什麼：deviceorientation 的朝向（alpha）沒有磁力計校正會慢慢漂，人也會轉身；手機斜著拿時，
+ * 朝向變化有一部分會被舊算法（相對旋轉向量）算成「左右歪」，回正後畫面還是歪的。重力方向不會漂。
+ * 手機接近平放（螢幕朝天）時量不到繞法線的轉動：沿用上一次的 roll（holdRoll）。
+ */
+export function tiltFromUp(u0, u1, holdRoll = 0) {
+  const p0 = Math.hypot(u0.x, u0.y), p1 = Math.hypot(u1.x, u1.y);
+  const n0 = Math.hypot(p0, u0.z) || 1, n1 = Math.hypot(p1, u1.z) || 1;
+  let rollRight = holdRoll, rollValid = false;
+  if (p0 / n0 >= 0.26 && p1 / n1 >= 0.26) {
+    const d = Math.atan2(u0.x, u0.y) - Math.atan2(u1.x, u1.y);
+    rollRight = Math.atan2(Math.sin(d), Math.cos(d)) * R2D; rollValid = true;
+  }
+  const pitchDown = (Math.atan2(u1.z, p1) - Math.atan2(u0.z, p0)) * R2D;
+  return { rollRight, pitchDown, rollValid };
 }
 
 const soft = (deg, dead) => Math.sign(deg) * Math.max(0, Math.abs(deg) - dead);
@@ -215,6 +241,14 @@ export function readGyroHead(state, effAngleDeg, cfg = GYRO_HEAD_DEFAULTS) {
   if (!v) return { state, valid: false, angles: { rollRight: 0, pitchDown: 0, yaw: 0 }, pose: { lateral: 0, forward: 0, drop: 0, viewRoll: 0, viewPitch: 0 }, rates: { rollRight: 0, pitchDown: 0, turnRight: 0 }, slip: 0, duck: false };
   const raw = gameAnglesFromRotation(v, effAngleDeg, c);
   const next = { ...state };
+  if (c.gravityTilt) {
+    // v25：左右歪改用重力方向算（朝向漂移、轉身不會變成歪斜，而且斜著拿也是 1:1）。
+    // 前後倒照舊用相對旋轉（朝向變化對它幾乎沒有影響，而且側躺著玩也量得到）。手機接近平放時量不到，退回舊算法。
+    const u0 = state.source === "orientation" ? upInDevice(state.neutralQ) : state.neutralG;
+    const u1 = state.source === "orientation" ? upInDevice(state.q) : state.g;
+    const tl = tiltFromUp(u0, u1, 0);
+    if (tl.rollValid) raw.rollRight = c.invertRoll ? -tl.rollRight : tl.rollRight;
+  }
   const t = Number.isFinite(state.lastT) ? state.lastT : 0;
   const hist = (state.hist || []).filter(h => h.t >= t - 300 && h.t <= t);
   if (!hist.length || hist[hist.length - 1].t !== t) hist.push({ t, roll: raw.rollRight, pitch: raw.pitchDown, yaw: raw.yaw });

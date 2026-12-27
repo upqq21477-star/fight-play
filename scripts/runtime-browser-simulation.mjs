@@ -50,12 +50,11 @@ try{
   const L=[200,280,1],R=[640,280,2];
   await touch("touchStart",[L,R]);check("雙拇指按住＝主動護架",(await snap()).guard===true);
   await page.waitForTimeout(200);await touch("touchEnd",[]);
-  // v17：拿掉兩指同向慢拖走路；拇指滑進移動區（畫面下方中間）＝搖桿，往前推＝前進
-  await touch("touchStart",[[330,270,1]]);
-  for(let i=1;i<=6;i++){await touch("touchMove",[[330,270+i*6,1]]);await page.waitForTimeout(30);}
-  for(let i=1;i<=10;i++){await touch("touchMove",[[330,306-i*6,1]]);await page.waitForTimeout(30);}
+  // v21：兩指一起往上慢慢拖＝前進
+  await touch("touchStart",[[200,280,1],[640,280,2]]);await page.waitForTimeout(100);
+  for(let i=1;i<=8;i++){await touch("touchMove",[[200,280-i*5,1],[640,280-i*5,2]]);await page.waitForTimeout(40);}
   await page.waitForTimeout(1200);await touch("touchEnd",[]);
-  check("滑進移動區往前推會前進",(await snap()).pz<s0.pz-.3);
+  check("v21：兩指一起往上慢拖＝前進",(await snap()).pz<s0.pz-.3);
   const flick=async(hand,dx,dy)=>{const p=hand==="L"?[200,250,3]:[640,250,4];await touch("touchStart",[p]);for(let i=1;i<=4;i++){await touch("touchMove",[[p[0]+dx*i/4,p[1]+dy*i/4,p[2]]]);await page.waitForTimeout(16);}await touch("touchEnd",[]);};
   const seq=[["L",0,-80],["R",-80,0],["L",0,80],["R",0,-80],["L",80,0],["R",0,80]];
   for(let k=0;k<120&&!(await snap()).ended;k++){const [h,dx,dy]=seq[k%6];await flick(h,dx,dy);await page.waitForTimeout(650);}
@@ -101,54 +100,107 @@ try{
   const pd=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
   const evts=()=>page.evaluate(()=>JSON.parse(window.__fightLab.logPayload()).events);
   await page.evaluate(()=>window.__fightRuntime.debugPlace(2.4));await page.waitForTimeout(200);
+  const stillFor=async(ms)=>{const a=await ppos();await page.waitForTimeout(ms);return +pd(a,await ppos()).toFixed(3);};
+  const slowDrag=async(pts,dx,dy)=>{await touch("touchStart",pts.map(p=>[...p]));await page.waitForTimeout(100);for(let i=1;i<=8;i++){await touch("touchMove",pts.map((p,k)=>[p[0]+(Array.isArray(dx)?dx[k]:dx)*i/8,p[1]+(Array.isArray(dy)?dy[k]:dy)*i/8,p[2]]));await page.waitForTimeout(40);}};
   {
+    // v21：走路只有一種手勢——兩指一起往同方向拖。單指、兩指反方向、握著不動都不會走
+    await slowDrag([[200,220,11]],0,-40);const one=await stillFor(600);await touch("touchEnd",[]);await page.waitForTimeout(300);
+    await slowDrag([[200,220,11],[640,220,12]],0,[-40,40]);const opp=await stillFor(600);await touch("touchEnd",[]);await page.waitForTimeout(300);
+    await touch("touchStart",[[200,220,11],[640,220,12]]);const still=await stillFor(900);await touch("touchEnd",[]);await page.waitForTimeout(300);
+    const dirs={};
+    for(const [k,dx,dy] of [['up',0,-40],['down',0,40],['left',-40,0],['right',40,0]]){
+      // 後退那一趟站近一點（站太遠背後就是擂台邊，退不動）
+      await page.evaluate((d)=>window.__fightRuntime.debugPlace(d),k==='down'?1.4:2.6);await page.waitForTimeout(200);
+      await slowDrag([[150,200,11],[700,200,12]],dx,dy);await page.waitForTimeout(150);dirs[k]=await stillFor(600);
+      // 拖回原位就停
+      for(let i=1;i<=8;i++){await touch("touchMove",[[150+dx*(8-i)/8,200+dy*(8-i)/8,11],[700+dx*(8-i)/8,200+dy*(8-i)/8,12]]);await page.waitForTimeout(40);}
+      await page.waitForTimeout(150);dirs[k+'Back']=await stillFor(400);await touch("touchEnd",[]);await page.waitForTimeout(300);
+    }
+    console.log("INFO  v21 slow walk "+JSON.stringify({one,opp,still,dirs}));
+    check("v21：單指拖不會走",one<.02);
+    check("v21：兩指往相反方向拖不會走",opp<.02);
+    check("v21：兩指按著不動不會走",still<.02);
+    check("v21：兩指一起慢拖，上下左右四個方向都會走",dirs.up>.15&&dirs.down>.15&&dirs.left>.15&&dirs.right>.15);
+    check("v21：拖回原位就停",dirs.upBack<.02&&dirs.downBack<.02&&dirs.leftBack<.02&&dirs.rightBack<.02);
+  }
+  await page.evaluate(()=>window.__fightRuntime.debugPlace(2.4));await page.waitForTimeout(200);
+  {
+    // v21：單指滑進移動區沒有效果（照常是拳套），甩了放開照常出拳
     const i0=await inp(),p0=await ppos();
-    // 從左下（平常握持位置旁）往中間滑進移動區、繼續往右推＝往右繞
     await touch("touchStart",[[220,320,21]]);
     for(let i=1;i<=8;i++){await touch("touchMove",[[220+i*10,320,21]]);await page.waitForTimeout(30);}
     await page.waitForTimeout(500);
     const mv=await inp(),p1=await ppos();
-    console.log("INFO  move zone enter "+JSON.stringify({movers:mv.movers,moved:+pd(p0,p1).toFixed(3),guardL:mv.guardL}));
-    check("滑進移動區就移動（不用點擊開啟），那隻手的拳套放低",mv.movers==='L'&&pd(p0,p1)>.1&&mv.guardL.y<-.05);
-    // 在區內快甩（甩出區外也一樣）再放開：停止、不出拳、回一般護架
+    check("v21：單指滑進移動區不會走（照常是拳套）",mv.movers===''&&pd(p0,p1)<.03);
     for(let i=1;i<=4;i++){await touch("touchMove",[[300,320-i*22,21]]);await page.waitForTimeout(16);}
-    await touch("touchEnd",[]);await page.waitForTimeout(150);
-    const i1=await inp(),p2=await ppos();await page.waitForTimeout(300);const p3=await ppos();
-    console.log("INFO  move zone release "+JSON.stringify({punches:i1.punches-i0.punches,movers:i1.movers,guardL:i1.guardL,after:+pd(p2,p3).toFixed(3)}));
-    check("在移動區放開＝停止移動、不出拳、那隻手回一般護架",i1.punches===i0.punches&&i1.movers===''&&Math.hypot(i1.guardL.x,i1.guardL.y)<.02&&pd(p2,p3)<.01);
+    await touch("touchEnd",[]);await page.waitForTimeout(600);
+    check("v21：單指在移動區甩出去放開＝照常出拳",(await inp()).punches===i0.punches+1);
   }
-  // 速度：從左側滑進移動區（起點＝滑進去那一點），往右推 dx；y＝拇指高度
-  const moveRun=async(y,dx,both=false)=>{
+  {
+    // v21：兩指都滑進移動區＝快走、拳套放低；滑出去就回護架（不鎖死）；之後照常出拳
+    await page.waitForTimeout(600);await page.evaluate(()=>window.__fightRuntime.debugPlace(2.4));await page.waitForTimeout(200);
+    const i0=await inp(),p0=await ppos();
+    await touch("touchStart",[[300,262,22],[500,262,23]]);await page.waitForTimeout(80);
+    for(let i=1;i<=5;i++){await touch("touchMove",[[300,262+i*10,22],[500,262+i*10,23]]);await page.waitForTimeout(60);}
+    await page.waitForTimeout(200); // 滑進去先停一下：快走的起點＝拇指停住的地方
+    for(let i=1;i<=5;i++){await touch("touchMove",[[300+i*10,312,22],[500+i*10,312,23]]);await page.waitForTimeout(30);}
+    await page.waitForTimeout(500);
+    const mv=await inp(),p1=await ppos();
+    console.log("INFO  v21 fast walk "+JSON.stringify({movers:mv.movers,moved:+pd(p0,p1).toFixed(3),guardL:mv.guardL,guardR:mv.guardR}));
+    check("v21：兩指都滑進移動區＝快走，兩手拳套放低",mv.movers==='LR'&&pd(p0,p1)>.1&&mv.guardL.y<-.05&&mv.guardR.y<-.05);
+    for(let i=1;i<=6;i++){await touch("touchMove",[[350,312-i*16,22],[550,312,23]]);await page.waitForTimeout(40);}
+    await page.waitForTimeout(300);
+    const ex=await inp(),after=await stillFor(300);
+    console.log("INFO  v21 zone exit "+JSON.stringify({movers:ex.movers,after,punches:ex.punches-i0.punches,guardR:ex.guardR}));
+    check("v21：一指滑出移動區就兩指都回護架（不鎖死）、不再走、不出拳",ex.movers===''&&after<.02&&ex.punches===i0.punches&&Math.hypot(ex.guardR.x,ex.guardR.y)<.02);
+    for(let i=1;i<=4;i++){await touch("touchMove",[[350,216,22],[550,312-i*22,23]]);await page.waitForTimeout(16);}
+    await touch("touchEnd",[[550,224,23]]);await page.waitForTimeout(500);
+    const pn=await inp();await touch("touchEnd",[]);
+    check("v21：滑出移動區之後照常出拳",pn.punches===i0.punches+1);
+  }
+  {
+    await page.waitForTimeout(700);
+    const i0=await inp();
+    await touch("touchStart",[[300,330,24],[500,330,25]]);await page.waitForTimeout(80);
+    for(let i=1;i<=5;i++){await touch("touchMove",[[300+i*10,330,24],[500+i*10,330,25]]);await page.waitForTimeout(30);}
+    await page.waitForTimeout(300);
+    const on=(await inp()).movers;
+    for(let i=1;i<=3;i++){await touch("touchMove",[[350+i*20,330,24],[550+i*20,330,25]]);await page.waitForTimeout(16);}
+    await touch("touchEnd",[]);await page.waitForTimeout(150);
+    const i1=await inp(),after=await stillFor(300);
+    console.log("INFO  v21 fast walk release "+JSON.stringify({on,punches:i1.punches-i0.punches,movers:i1.movers,guardL:i1.guardL,after}));
+    check("v21：快走中放開＝停、不出拳、回一般護架",on==='LR'&&i1.punches===i0.punches&&i1.movers===''&&Math.hypot(i1.guardL.x,i1.guardL.y)<.02&&after<.01);
+  }
+  // 快走速度：左指從左側滑進移動區、右指直接按在區內（起點＝兩指都進去那一刻），一起往右推 dx；y＝拇指高度
+  const moveRun=async(y,dx)=>{
     await page.evaluate(()=>window.__fightRuntime.debugPlace(3.0));await page.waitForTimeout(150);
-    const A=[230,y,31],B=[480,y,32];
-    await touch("touchStart",both?[A,B]:[A]);
-    for(let i=1;i<=3;i++){await touch("touchMove",both?[[230+i*10,y,31],[480,y,32]]:[[230+i*10,y,31]]);await page.waitForTimeout(25);}
-    await touch("touchMove",both?[[260,y,31],[480,y,32]]:[[260,y,31]]);
-    for(let i=1;i<=5;i++){await touch("touchMove",both?[[260+dx*i/5,y,31],[480+dx*i/5,y,32]]:[[260+dx*i/5,y,31]]);await page.waitForTimeout(20);}
-    await page.waitForTimeout(150);const a=await ppos();await page.waitForTimeout(700);const b=await ppos();
-    await touch("touchEnd",[]);await page.waitForTimeout(200);return +pd(a,b).toFixed(3);};
-  const slowPush=await moveRun(310,14),fullPush=await moveRun(310,60),bothPush=await moveRun(310,60,true);
+    await touch("touchStart",[[230,y,31],[480,y,32]]);
+    for(let i=1;i<=3;i++){await touch("touchMove",[[230+i*10,y,31],[480,y,32]]);await page.waitForTimeout(25);}
+    await page.waitForTimeout(200);
+    for(let i=1;i<=5;i++){await touch("touchMove",[[260+dx*i/5,y,31],[480+dx*i/5,y,32]]);await page.waitForTimeout(20);}
+    await page.waitForTimeout(150);const d=await stillFor(700);
+    await touch("touchEnd",[]);await page.waitForTimeout(200);return d;};
+  const slowPush=await moveRun(310,14),fullPush=await moveRun(310,60);
   await page.evaluate(()=>{window.__fightLab.TUNING_INPUT.MZ_SPEED_BY=1;});
   const shallow=await moveRun(300,60),deep=await moveRun(365,60);
   await page.evaluate(()=>{window.__fightLab.TUNING_INPUT.MZ_SPEED_BY=0;});
-  console.log("INFO  move speed "+JSON.stringify({slowPush,fullPush,bothPush,depthMode:{shallow,deep}}));
-  check("推離起點越遠走越快（預設：MZ_SPEED_BY＝0）",fullPush>slowPush*1.6&&slowPush>.05);
-  check("兩指都在移動區＝再加成",bothPush>fullPush*1.15);
+  await page.evaluate(()=>window.__fightRuntime.debugPlace(3.0));await page.waitForTimeout(150);
+  await slowDrag([[150,200,31],[700,200,32]],40,0);await page.waitForTimeout(150);const outside=await stillFor(700);await touch("touchEnd",[]);await page.waitForTimeout(200);
+  console.log("INFO  move speed "+JSON.stringify({slowPush,fullPush,outside,depthMode:{shallow,deep}}));
+  check("快走：推離起點越遠走越快（預設：MZ_SPEED_BY＝0）",fullPush>slowPush*1.6&&slowPush>.05);
+  check("v21：兩指都在移動區（快走）比在外面拖（慢走）快",fullPush>outside*1.5&&outside>.05);
   check("切到「看深度」：拇指越低走越快",deep>shallow*1.6&&shallow>.05);
-  // 一指在移動區走、另一指照常出拳
+  // v21：兩指拖著走，走完馬上甩一指＝出拳（算「走近再打」）
   {
     await page.evaluate(()=>window.__fightRuntime.debugPlace(2.0));await page.waitForTimeout(150);
     const i0=await inp(),p0=await ppos();
-    await touch("touchStart",[[300,250,33]]);
-    for(let i=1;i<=6;i++){await touch("touchMove",[[300,250+i*10,33]]);await page.waitForTimeout(30);}
-    for(let i=1;i<=4;i++){await touch("touchMove",[[300+i*10,310,33]]);await page.waitForTimeout(30);}
-    await touch("touchStart",[[340,310,33],[640,280,34]]);await page.waitForTimeout(200);
-    for(let i=1;i<=4;i++){await touch("touchMove",[[340,310,33],[640,280-i*22,34]]);await page.waitForTimeout(16);}
-    await touch("touchEnd",[[640,192,34]]);await page.waitForTimeout(100);
-    const mid=await inp();await page.waitForTimeout(400);const p1=await ppos();await touch("touchEnd",[]);
+    await slowDrag([[200,300,33],[640,300,34]],40,0);await page.waitForTimeout(500);const p1=await ppos();
+    for(let i=1;i<=4;i++){await touch("touchMove",[[240,300,33],[680,300-i*22,34]]);await page.waitForTimeout(16);}
+    await touch("touchEnd",[[680,212,34]]);await page.waitForTimeout(400);
+    const mid=await inp();await touch("touchEnd",[]);
     const lastPunch=(await evts()).filter(e=>e.type==='punch').pop();
-    console.log("INFO  move+punch "+JSON.stringify({punches:mid.punches-i0.punches,movers:mid.movers,moved:+pd(p0,p1).toFixed(3),lastPunch}));
-    check("一指在移動區移動，另一指照常出拳",mid.punches===i0.punches+1&&mid.movers==='L'&&lastPunch&&lastPunch.moving===true&&lastPunch.hand==='R'&&pd(p0,p1)>.1);
+    console.log("INFO  walk then punch "+JSON.stringify({punches:mid.punches-i0.punches,moved:+pd(p0,p1).toFixed(3),lastPunch}));
+    check("v21：兩指拖著走，走完馬上甩一指＝出拳（算走近再打）",mid.punches===i0.punches+1&&lastPunch&&lastPunch.moving===true&&lastPunch.hand==='R'&&pd(p0,p1)>.1);
   }
   // 上勾拳：拳套先放低（中層）再往上甩；從平常握持位置放低不會掉進移動區；直接往下甩不出拳
   await page.waitForTimeout(700);
@@ -180,6 +232,7 @@ try{
   await page.evaluate(()=>window.__fightRuntime.debugPlace(1.8));await page.waitForTimeout(300);
   await touch("touchStart",[[300,250,40],[540,250,41]]);
   for(let i=1;i<=6;i++){await touch("touchMove",[[300,250+i*10,40],[540,250+i*10,41]]);await page.waitForTimeout(30);}
+  await page.waitForTimeout(200); // 滑進去先停一下：快走的起點＝拇指停住的地方
   for(let i=1;i<=5;i++){await touch("touchMove",[[300,310+i*12,40],[540,310+i*12,41]]);await page.waitForTimeout(30);}
   await page.waitForTimeout(250);await page.screenshot({path:process.env.MOVE_SHOT||"/dev/null"}).catch(()=>{});
   const deepIn=await inp();await touch("touchEnd",[]);
@@ -407,12 +460,12 @@ try{
   await page.waitForTimeout(500);await touch("touchEnd",[]);
   console.log("INFO  guard+punch "+JSON.stringify({guard:sGuard.playerGuard,hands:sGuard.playerHands,punches:(await logCount('punch'))-p0}));
   check("左手按住護架、右手甩出拳：右拳出去時護架還在",sGuard.playerGuard===true&&sGuard.playerHands==='R'&&(await logCount('punch'))===p0+1);
-  // v17 規則 9：拇指剛滑進移動區 0.2 秒內，陀螺儀不觸發閃身（換握法會讓手機歪）；之後照常
+  // 規則 9：兩指剛滑進移動區 0.2 秒內，陀螺儀不觸發閃身（換握法會讓手機歪）；之後照常
   await page.waitForTimeout(600);await sendOri(0,0,200);await page.click("#gyroRecenterBtn");await sendOri(0,0,200);await page.waitForTimeout(500);
   {
     const sl0=await logCount('slip');
-    await touch("touchStart",[[300,262,99]]);
-    for(let i=1;i<=4;i++){await touch("touchMove",[[300,262+i*10,99]]);await page.waitForTimeout(16);}
+    await touch("touchStart",[[300,262,99],[500,262,96]]);
+    for(let i=1;i<=4;i++){await touch("touchMove",[[300,262+i*10,99],[500,262+i*10,96]]);await page.waitForTimeout(16);}
     await sendOri(0,16,80);await page.waitForTimeout(60);
     const blocked=(await logCount('slip'))===sl0;
     await sendOri(16,0,250);await page.waitForTimeout(150);
@@ -420,24 +473,23 @@ try{
     const later=(await logCount('slip'))===sl0+1;
     await touch("touchEnd",[]);await sendOri(16,0,300);await page.click("#gyroRecenterBtn");await sendOri(0,0,200);
     console.log("INFO  gyro move-zone hold "+JSON.stringify({blocked,later}));
-    check("剛滑進移動區 0.2 秒內歪手機不閃身；之後照常閃身",blocked&&later);
+    check("兩指剛滑進移動區 0.2 秒內歪手機不閃身；之後照常閃身",blocked&&later);
   }
   // v16 墊步：走位中兩指往前快推也算；墊步後馬上甩右手會出拳
   await page.waitForTimeout(400);await page.evaluate(()=>window.__fightRuntime.debugPlace(2.6));await page.waitForTimeout(300);
   const st0=await logCount('step'),p1=await logCount('punch');
-  // v17：左拇指在移動區往前走、右拇指在外面護架；兩指一起快推＝墊步；右手再甩＝出拳
-  await touch("touchStart",[[300,250,97],[690,300,98]]);await page.waitForTimeout(100);
-  for(let i=1;i<=5;i++){await touch("touchMove",[[300,250+i*10,97],[690,300,98]]);await page.waitForTimeout(30);}
-  for(let i=1;i<=8;i++){await touch("touchMove",[[300,300-i*5,97],[690,300,98]]);await page.waitForTimeout(40);}
-  const walking=(await page.evaluate(()=>window.__fightRuntime.snapshot().input.movers))==='L';
+  // v21：兩指在外側一起拖著走；再一起快推＝墊步；右手再甩＝出拳
+  await touch("touchStart",[[150,330,97],[690,330,98]]);await page.waitForTimeout(100);
+  for(let i=1;i<=8;i++){await touch("touchMove",[[150,330-i*5,97],[690,330-i*5,98]]);await page.waitForTimeout(40);}
   await page.waitForTimeout(250);
-  for(let i=1;i<=4;i++){await touch("touchMove",[[300,260-i*14,97],[690,300-i*14,98]]);await page.waitForTimeout(16);}
+  const walking=(await page.evaluate(()=>window.__fightRuntime.snapshot().input.joy.y))<-.1;
+  for(let i=1;i<=4;i++){await touch("touchMove",[[150,290-i*14,97],[690,290-i*14,98]]);await page.waitForTimeout(16);}
   await page.waitForTimeout(250);
   const stepped=(await logCount('step'))-st0;
-  for(let i=1;i<=4;i++){await touch("touchMove",[[300,204,97],[690,244-i*22,98]]);await page.waitForTimeout(16);}
-  await touch("touchEnd",[[690,156,98]]);await page.waitForTimeout(400);await touch("touchEnd",[]);
+  for(let i=1;i<=4;i++){await touch("touchMove",[[150,234,97],[690,234-i*22,98]]);await page.waitForTimeout(16);}
+  await touch("touchEnd",[[690,146,98]]);await page.waitForTimeout(400);await touch("touchEnd",[]);
   console.log("INFO  walk+step+punch "+JSON.stringify({walking,steps:stepped,punches:(await logCount('punch'))-p1}));
-  check("移動區走位中兩指往前快推＝墊步（不用先站定）",walking&&stepped===1);
+  check("v21：兩指拖著走的時候往前快推＝墊步（不用先站定）",walking&&stepped===1);
   check("墊步後不用放開重按，右手甩出去就出拳",(await logCount('punch'))===p1+1);
   // v12 近距離護架：最近距離時對手胸口露出 ≥ 60%、頭完全露出（量 8 次取最小）
   await page.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(false);});
@@ -570,16 +622,15 @@ try{
     e1=await evs(i0);
     check("v19：放低後往上甩、停一下才放開＝上勾拳",e1.some(e=>e.type==='punch'&&e.kind==='upper'));
     // （拇指備援閃身後放開不出拳＝FS-12 規則 6，已由前面「閃身後放開不會變成雙拳」檢查）
-    // ③ DEC-0020／FS-03 規則 1：滑進移動區就變搖桿（快滑進去也算），中心＝滑進去那一點
+    // ③ v21：單指快滑進移動區不會變搖桿（兩指都進去才是快走）
     await p3.waitForTimeout(900);i0=await nEv();
     await tp("touchStart",[[250,250,5]]);await p3.waitForTimeout(200);
     for(let i=1;i<=5;i++){await tp("touchMove",[[250+i*20,250+i*18,5]]);await p3.waitForTimeout(16);}
     await p3.waitForTimeout(60);
-    const mz=await p3.evaluate(()=>window.__fightRuntime.snapshot().input);
     e1=await evs(i0);
     await tp("touchEnd",[[350,340,5]]);await p3.waitForTimeout(200);
-    console.log("INFO  v20 fast slide into move zone "+JSON.stringify(e1.map(e=>e.type)));
-    check("v20：快滑進移動區也立刻變搖桿（DEC-0020）",e1.some(e=>e.type==='move_zone'));
+    console.log("INFO  v21 single thumb into move zone "+JSON.stringify(e1.map(e=>e.type)));
+    check("v21：單指快滑進移動區不會變搖桿",!e1.some(e=>e.type==='move_zone'));
     await p3.close();
   }
   check("沒有頁面錯誤",errors.length===0);

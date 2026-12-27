@@ -9,7 +9,7 @@ export THREE_LOCAL_DIR=$PWD/node_modules/three   # 用本機的 three，不連 C
 
 | 檔案 | 做什麼 | 怎麼跑 |
 |---|---|---|
-| `runtime-browser-simulation.mjs` | 回歸測試：精準的機器輸入，檢查規則有沒有壞（90 項） | `node scripts/runtime-browser-simulation.mjs` |
+| `runtime-browser-simulation.mjs` | 回歸測試：精準的機器輸入，檢查規則有沒有壞（99 項） | `node scripts/runtime-browser-simulation.mjs` |
 | `human.mjs` | **真人模擬評測**：有反應時間、手抖、兩手不同步、滑不準、放開晚的「人」來操作 | 見下 |
 | `human-all.sh` + `human-report.py` | 三種玩家全跑一輪並彙整 | `scripts/human-all.sh out 20 2 && python3 scripts/human-report.py out` |
 | `devices.mjs` | 十種螢幕尺寸拍照，檢查版面 | `node scripts/devices.mjs` |
@@ -23,8 +23,9 @@ node scripts/human.mjs <novice|average|skilled> <gestures|gyro|lessons|match> [�
 ```
 
 - `gestures`：人想做某個動作 20 次，遊戲認對幾次（直拳、勾拳、上勾拳、不想出拳時有沒有誤出拳；另含拇指閃身／下潛，那是**收不到感應時的備援**，不是主要操作）。
+  v21 起也測走路：兩指同向慢拖四個方向會不會走、拖回原位停不停、單指拖高低護架會不會誤走、兩指滑進移動區快走、滑出去有沒有回護架、之後能不能出拳、按著不動 20 秒飄多遠。
 - `gyro`：**主要操作**。歪手機閃身／下潛、拿著不動會不會誤觸發、握姿慢慢歪掉 8° 之後還靈不靈。
-- `lessons`：照教學畫面的指示做，每一課過不過得去、花幾秒、被打幾下。
+- `lessons`：照教學畫面的指示做，每一課過不過得去、花幾秒、被打幾下（v21 起含「走位」「走近再打」）。
 - `match`：擋下 → 看到破綻 → 反擊，打完整場。
 
 三種玩家的誤差參數在檔案最上面的 `PROFILES`（反應時間、兩手不同步、滑動距離與時間、方向誤差、放開延遲、歪手機角度…）。

@@ -92,6 +92,7 @@ async function session(diff,settings){
     const tracks=[];for(const h of ["L","R"]){if(hand[h]==null)continue;const p=down.get(hand[h]);tracks.push({h,dx:(HOME[h].x-p.x)/MM,dy:(HOME[h].y-p.y)/MM,t0:0,dur:ms});}
     if(tracks.length)await animate(tracks,ms+10);
   }
+  async function rehome1(h,ms){if(hand[h]==null)return;const p=down.get(hand[h]);await animate([{h,dx:(HOME[h].x-p.x)/MM,dy:(HOME[h].y-p.y)/MM,t0:0,dur:ms}],ms+10);}
   async function dragLow(h){await press(h);const d=nv([9.5,2.5],5,18);await animate([{h,dx:gauss()*1.5,dy:d,t0:0,dur:nv([320,60],180,600)}],340);return d;}
   // ---- 手機姿態（陀螺儀）：頁面內 60Hz 持續送 deviceorientation，含握姿晃動 ----
   async function gyroOn(){
@@ -122,8 +123,9 @@ async function session(diff,settings){
   const animate2=(dx,dy,dur)=>animate(["L","R"].filter(x=>hand[x]!=null).map(x=>({h:x,dx,dy,t0:0,dur})),dur+10);
   const st=()=>page.evaluate(()=>window.__fightRuntime.debugHuman());
   const events=i=>page.evaluate(i=>window.__fightRuntime.debugEvents(i),i);
+  const pos=()=>page.evaluate(()=>{const s=window.__fightRuntime.snapshot();return {x:s.player.x,z:s.player.z,movers:s.input.movers};});
   const fps=()=>page.evaluate(()=>JSON.parse(window.__fightLab.logPayload()).device.fps);
-  return {ctx,page,cdp,errors,press,lift,liftAll,animate1,animate2,edge:()=>edgeExits,flick,swipe2,rehome,dragLow,gyroOn,gyroSlip,gyroDuck,tiltTo,st,events,fps,hand};
+  return {ctx,page,cdp,errors,press,lift,liftAll,animate1,animate2,edge:()=>edgeExits,flick,swipe2,rehome,dragLow,gyroOn,gyroSlip,gyroDuck,tiltTo,st,events,fps,hand,pos,animate,rehome1};
 }
 const out={who:P.name,suite:SUITE};
 const pct=(a,b)=>b?Math.round(100*a/b):0;
@@ -163,7 +165,48 @@ async function suiteGestures(gyro){
       await trial("放開拇指（不想出拳）",g=>false,async()=>{await S.lift(h);});
       await trial("挪一下拳套再放開（不想出拳）",g=>false,async()=>{const a=rnd()*Math.PI*2,d=nv([8,2],4,14);await S.press(h);await S.animate1(h,Math.cos(a)*d,-Math.abs(Math.sin(a))*d,nv([380,80],220,700));await sleep(nv([260,120],90,900));await S.lift(h);});
     }
-    for(const k of ["放開拇指（不想出拳）","挪一下拳套再放開（不想出拳）"]){const r=res[k];r.ok=r.none;r.none=0;}// 這一項「沒反應」才是對的
+    for(const k of ["放開拇指（不想出拳）","挪一下拳套再放開（不想出拳）"]){const r=res[k];if(!r)continue;r.ok=r.none;r.none=0;}// 這一項「沒反應」才是對的
+    // ---- v21 走路：兩指一起往同方向慢慢拖 ----
+    if(!process.env.ONLY||/走/.test(process.env.ONLY)){
+      const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z),add=(k,ok,note)=>{const r=res[k]=res[k]||{n:0,ok:0,wrong:0,none:0,extra:0,fails:{}};r.n++;if(ok)r.ok++;else{r.none++;r.fails[note]=(r.fails[note]||0)+1;}};
+      const ready=async(d)=>{await S.liftAll();await sleep(250);await S.page.evaluate(d=>{window.__fightRuntime.debugKeep();window.__fightRuntime.debugPlace(d);},d);await S.press("L");await S.press("R");await sleep(350+rnd()*200);};
+      // 兩指各自有距離、時間、方向誤差，也不會同時起步
+      const drag2=async(ux,uy)=>{const off=gauss()*P.async,tracks=[];let total=0;
+        for(const h of ["L","R"]){const amp=nv([7,1.5],4.5,11),dur=nv([420,90],250,800),e=gauss()*P.dirErr*Math.PI/180,c=Math.cos(e),sn=Math.sin(e),t0=h==="L"?Math.max(0,off):Math.max(0,-off);
+          tracks.push({h,dx:(ux*c-uy*sn)*amp,dy:(ux*sn+uy*c)*amp,t0,dur});total=Math.max(total,t0+dur);}
+        await S.animate(tracks,total+20);};
+      const DIRS=[["往上拖＝前進",0,-1,2.6],["往下拖＝後退",0,1,1.4],["往左拖＝往左",-1,0,2.2],["往右拖＝往右",1,0,2.2]];
+      for(let i=0;i<N;i++){
+        const [nm,ux,uy,d0]=DIRS[i%4];
+        await ready(d0);const i0=(await S.st()).nEv,a=await S.pos();
+        await drag2(ux,uy);await sleep(700);const b=await S.pos();
+        const bad=classify(await S.events(i0)).filter(g=>!g.startsWith("nopunch"));
+        add("兩指同向慢拖＝走路（"+nm+"）",dist(a,b)>.12&&bad.length===0,bad.join("+")||("只走 "+dist(a,b).toFixed(2)+" 公尺"));
+        // 拖回原位：要停
+        await S.rehome(nv([380,80],220,700));await sleep(200);const c=await S.pos();await sleep(500);const d=await S.pos();
+        add("拖回原位＝停下來",dist(c,d)<.03,"還在走 "+dist(c,d).toFixed(2)+" 公尺");
+        // 單指拖高低護架：不該走
+        await ready(2.0);const h=i%2?"L":"R",e0=await S.pos();
+        await S.animate1(h,gauss()*1.2,(i%4<2?-1:1)*nv([8,2],5,13),nv([380,80],220,700));await sleep(600);const e1=await S.pos();
+        add("單指拖高低護架（不該走）",dist(e0,e1)<.03,"走了 "+dist(e0,e1).toFixed(2)+" 公尺");
+        // 兩指都滑進下方中間＝快走；一指滑出去→回護架；0.2 秒後另一指甩＝出拳
+        await ready(2.4);const f0=await S.pos();
+        const LX=(W*.5-W*.11-W*.17)/MM,RX=(W*.5+W*.11-W*.83)/MM,DY=(H*.86-H*.72)/MM;
+        await S.animate([{h:"L",dx:LX+gauss(),dy:DY+gauss(),t0:0,dur:nv([420,80],260,700)},{h:"R",dx:RX+gauss(),dy:DY+gauss(),t0:Math.abs(gauss()*P.async),dur:nv([420,80],260,700)}],760);
+        await sleep(rt()*.6);// 滑進去會自然停一下再推
+        await S.animate2((i%2?1:-1)*nv([7,1.5],4,10),0,nv([300,60],180,500));await sleep(500);const f1=await S.pos();
+        add("兩指都滑進移動區＝快走",f1.movers.length===2&&dist(f0,f1)>.25,"movers="+f1.movers+" 走 "+dist(f0,f1).toFixed(2));
+        const j0=(await S.st()).nEv;
+        await S.rehome1("L",nv([380,80],240,650));const f2=await S.pos();
+        await sleep(nv([230,40],200,400));const j1=(await S.st()).nEv;await S.flick("R",0);await sleep(600);
+        const early=classify(await S.events(j0)).length-classify(await S.events(j1)).length,got=classify(await S.events(j1));
+        add("滑出移動區＝回護架（不鎖住、不誤出拳）",f2.movers===""&&early===0,"movers="+f2.movers+" 多出 "+early+" 個動作");
+        add("滑出移動區 0.2 秒後甩＝出拳",got.some(g=>/^(jab|hook|upper):R$/.test(g)),got.join("+")||"(沒反應)");
+      }
+      // 兩指只是按著 20 秒（手自然晃）：不該走
+      await ready(2.0);const h0=await S.pos();await sleep(20000);const h1=await S.pos();
+      res["兩指按著不動 20 秒（位移，公分）"]={n:1,driftCm:Math.round(dist(h0,h1)*100)};
+    }
   }else{
     for(let i=0;i<N;i++){
       const d=i%2?1:-1,h=i%2?"L":"R";
@@ -200,6 +243,14 @@ async function runLesson(id,gyro,maxMs){
     const s=await S.st();
     if(s.lesson!==id){passed=true;break;}
     const need=id==="duck"?"duck":id==="counter"?(s.kind==="hook"?"duck":"slip"):"slip",dir=-Math.sign(s.side||1);
+    if(id==="walk"||id==="inner"){
+      // 照畫面寫的做：兩指一起拖著走（左右輪流，才不會撞到他或退到擂台邊）；「走近再打」那課走完甩一拳
+      tries++;const d=tries%2?1:-1,amp=nv([7,1.5],4.5,11);
+      await S.press("L");await S.press("R");await sleep(first?P.read:rt());first=false;
+      await S.animate2(d*amp,gauss(),nv([420,90],250,800));await sleep(id==="walk"?1400:700);
+      if(id==="inner"){await S.flick("R",0);await sleep(nv(P.between,60,900));}
+      await S.rehome(nv([380,80],220,700));await sleep(250);continue;
+    }
     if(id==="blockhit"){
       await S.press("L");await S.press("R");
       if(s.open){await sleep(rt());const h=rnd()<.5?"L":"R";await S.flick(h,0);await sleep(nv(P.between,60,900));await S.press(h);}
@@ -228,7 +279,7 @@ async function runLesson(id,gyro,maxMs){
   await S.ctx.close();return r;
 }
 async function suiteLessons(){
-  const list=(OPT||"slip:thumb,slip:gyro,duck:thumb,duck:gyro,counter:gyro,blockhit:thumb").split(",");out.lessons={};
+  const list=(OPT||"slip:thumb,slip:gyro,duck:thumb,duck:gyro,counter:gyro,blockhit:thumb,walk:thumb,inner:thumb").split(",");out.lessons={};
   for(const item of list){const [id,mode]=item.split(":");const runs=[];for(let k=0;k<N;k++)runs.push(await runLesson(id,mode==="gyro",75000));
     out.lessons[item]={pass:runs.filter(r=>r.passed).length+"/"+runs.length,runs};}
 }

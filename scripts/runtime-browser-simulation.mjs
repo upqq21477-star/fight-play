@@ -464,6 +464,15 @@ try{
     const be=await page.evaluate(n=>window.__fightRuntime.debugEvents(n),b0),bh=await page.evaluate(()=>window.__fightRuntime.debugHuman());
     console.log("INFO  v28 bear "+JSON.stringify({ev:be.map(e=>e.type+(e.name?":"+e.name:"")),bear:bh.bear,lock:bh.lock,stam:[st0,bh.stam]}));
     check("v28：連續左右急翻三下＝狗熊哆嗦毛（有招式演出、雙手失控、扣耐力）",be.some(e=>e.type==='skill'&&e.name==='狗熊哆嗦毛')&&bh.bear&&bh.lock&&bh.stam<st0-10);
+    // v30：你在晃的時候，對手看得到（會改打身體）
+    {
+      const n0=await page.evaluate(()=>window.__fightRuntime.debugHuman().nEv);
+      const picks=await page.evaluate(()=>{window.__bearBodyP=1;const a=window.__fightRuntime.debugEnemyPick();window.__bearBodyP=0;const b=[];for(let i=0;i<3;i++)b.push(window.__fightRuntime.debugEnemyPick());window.__bearBodyP=null;return {a,b,bear:window.__fightRuntime.debugHuman().bear};});
+      await page.waitForTimeout(60);
+      const re=(await page.evaluate(n=>window.__fightRuntime.debugEvents(n),n0)).filter(e=>e.type==='bear_read').length;
+      console.log("INFO  v30 bear read "+JSON.stringify({picks,re}));
+      check("v30：你在搖哆嗦毛時對手看得到：看穿了就改打身體（看穿機率 0 時照平常選拳）",picks.bear&&picks.a==='body'&&re===1);
+    }
     await page.waitForTimeout(1200);
     check("v28：哆嗦毛搖完就結束（不會卡住）",!(await page.evaluate(()=>window.__fightRuntime.debugHuman())).bear);
     await sendOri(16,0,700);await page.waitForTimeout(600);await page.click("#gyroRecenterBtn");await sendOri(0,0,150);
@@ -868,6 +877,28 @@ try{
       console.log("INFO  v29 ram liver "+JSON.stringify({liver,cap:[cap0,cap1],ev:(await evs(i0)).filter(e=>e.type==='ram'||e.type==='guard_break'||e.type==='enemy_attack').map(e=>e.type+(e.res?":"+e.res:""))}));
       check("v29：護架被撞破後再撞＝撞進肝臟，扣對手體能上限",liver&&cap1<cap0);
       await p3.evaluate(()=>window.__fightRuntime.debugFreezeEnemy(false));await p3.waitForTimeout(1500);await p3.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(true);window.__fightRuntime.debugPlace(1.7);});await p3.waitForTimeout(800);
+    }
+    // v30：對手的狗熊哆嗦毛（你出拳時他左右亂晃；照實際位置算；晃完會暈；往前撞＝直接撞進去）
+    {
+      const hum=()=>p3.evaluate(()=>window.__fightRuntime.debugHuman());
+      const jab=async id=>{await tp("touchStart",[[640,250,id]]);await p3.waitForTimeout(40);for(let i=1;i<=4;i++){await tp("touchMove",[[640,250-i*20,id]]);await p3.waitForTimeout(16);}await tp("touchEnd",[[640,170,id]]);};
+      const push=async id=>{await tp("touchStart",[[150,300,id],[690,300,id+1]]);await p3.waitForTimeout(260);for(let i=1;i<=4;i++){await tp("touchMove",[[150,300-i*22,id],[690,300-i*22,id+1]]);await p3.waitForTimeout(16);}await p3.waitForTimeout(120);await tp("touchEnd",[]);};
+      await p3.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(true);window.__fightLab.TUNING_INPUT.E_SIDESTEP=1;window.__bearP=1;window.__fightRuntime.debugBearReset();window.__fightRuntime.debugPlace(1.7);});await p3.waitForTimeout(900);
+      i0=await nEv();await jab(90);
+      const xs=[],ts=[];for(let k=0;k<20;k++){await p3.waitForTimeout(45);const h=await hum();if(h.ebear){xs.push(h.ehx);ts.push(h.etx);}}
+      await p3.evaluate(()=>{window.__bearP=0;window.__fightRuntime.debugFreezeEnemy(false,4);});
+      let dizzy=false;for(let k=0;k<80&&!dizzy;k++){await p3.waitForTimeout(25);const h=await hum();dizzy=!h.ebear&&h.open;}
+      e1=await evs(i0);
+      console.log("INFO  v30 enemy bear "+JSON.stringify({ev:e1.map(e=>e.type+(e.who?":"+e.who:"")+(e.name?":"+e.name:"")),head:[Math.min(...xs),Math.max(...xs)],pelvis:Math.max(...ts.map(Math.abs)),n:xs.length,dizzy}));
+      check("v30：你出拳時對手會用狗熊哆嗦毛（有招式演出）",e1.some(e=>e.type==='skill'&&e.who==='enemy'&&e.name==='狗熊哆嗦毛')&&e1.some(e=>e.type==='enemy_bear'));
+      check("v30：對手晃的時候看得到：頭往左右各移開 0.3 公尺以上，骨盆幾乎不動",xs.length>=6&&Math.max(...xs)>.3&&Math.min(...xs)<-.3&&Math.max(...ts.map(Math.abs))<.12);
+      check("v30：對手晃完會暈＝短暫破綻",dizzy&&e1.some(e=>e.type==='enemy_bear_end'));
+      await p3.evaluate(()=>{window.__bearP=1;window.__fightRuntime.debugFreezeEnemy(true);window.__fightRuntime.debugBearReset();window.__fightRuntime.debugPlace(1.7);});await p3.waitForTimeout(1300);
+      i0=await nEv();await jab(94);await p3.waitForTimeout(520);const hb=await hum();await push(96);await p3.waitForTimeout(400);e1=await evs(i0);
+      console.log("INFO  v30 ram into bear "+JSON.stringify({ebear:hb.ebear,ev:e1.filter(e=>/ram|bear|skill|whiff|hit|block/.test(e.type)).map(e=>e.type+(e.res?":"+e.res:"")+(e.name?":"+e.name:""))}));
+      check("v30：對手在亂晃時往前撞＝直接撞進肝臟（他沒有護架）",hb.ebear&&e1.some(e=>e.type==='ram'&&e.res==='liver'));
+      await p3.evaluate(()=>{window.__bearP=null;window.__fightLab.TUNING_INPUT.E_SIDESTEP=0;window.__fightRuntime.debugBearReset();window.__fightRuntime.debugFreezeEnemy(false);});await p3.waitForTimeout(1500);
+      await p3.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(true);window.__fightRuntime.debugPlace(1.7);});await p3.waitForTimeout(600);
     }
     // v26：三戰兩勝＋耐力上限（對手凍結＝一直舉著護架）
     {

@@ -299,14 +299,20 @@ async function suiteMatch(){
   out.matches=[];const strat=process.env.STRAT||"dodge";out.strategy=strat;
   for(const diff of (OPT||"easy,normal").split(","))for(let k=0;k<N;k++){
     const S=await session(diff);if(strat==="dodge")await S.gyroOn();
-    await S.page.click("#startBtn");await sleep(600);const T0=Date.now();let lastOpen=false,plan=null,dodges=0;
+    await S.page.click("#startBtn");await sleep(600);const T0=Date.now();let lastOpen=false,plan=null,dodges=0,mashN=0;
     await S.press("L");await S.press("R");
     const combo=async()=>{const n=2+(rnd()<.75?1:0)+(rnd()<.35?1:0);let h=rnd()<.5?"L":"R";
       for(let j=0;j<n;j++){const s2=await S.st();if(!s2.open&&j>0)break;await S.flick(h,0);await sleep(nv(P.between,60,900)*.5);h=h==="L"?"R":"L";}
       await S.press("L");await S.press("R");};
     for(;;){
-      const s=await S.st();if(s.ended||Date.now()-T0>150000)break;
+      const s=await S.st();if(Date.now()-T0>330000)break;
+      if(s.ended){if(s.over)break;
+        // v26：回合結束 → 等卡片出來 → 按「下一回合」→ 兩指重新按上
+        await S.liftAll();await sleep(2100);await S.page.click("#startBtn");await sleep(700);lastOpen=false;plan=null;await S.press("L");await S.press("R");continue;}
       if(s.kd){lastOpen=false;plan=null;await sleep(120);continue;}
+      if(strat==="mash"){// 亂打：不看對手，左右手輪流一直甩（對照組：應該贏不了節制的打法）
+        const h=mashN++%2?"L":"R";await S.press(h);await sleep(40);await S.flick(h,0);await sleep(nv([170,40],90,320));continue;
+      }
       await S.press("L");await S.press("R");
       if(strat==="dodge"&&s.es==="windup"&&!s.resolved){
         // 看到起手 → 反應時間 → 歪手機（假動作人分不出來，照樣會閃）；勾拳往下躲，其他往出拳手的另一邊閃
@@ -330,7 +336,7 @@ async function suiteMatch(){
     await sleep(2300);
     const s=await S.st(),ev=await S.events(0),c=t=>ev.filter(e=>e.type===t).length;
     const card=await S.page.evaluate(()=>{const c=document.getElementById("card");const g=/評價 ([SABCD])/.exec(c.textContent);return {title:(c.querySelector("h1")||{}).textContent||"",grade:g?g[1]:""};});
-    out.matches.push({diff,strat,opp:s.opp,kd:s.kdE,kdTaken:s.kdP,late:ev.filter(e=>e.type==="evaded"&&e.late).length,tl:process.env.TL?ev.filter(e=>/^(whiff|punch|clean_hit|combo_punch|combo_finish|enemy_block|evaded|opening|knockdown|getup|enemy_attack)$/.test(e.type)).slice(0,90).map(e=>(e.t!=null?(+e.t).toFixed(2):"?")+" "+e.type+" "+(e.kind||e.punch||"")+(e.hand?" "+e.hand:"")+(e.step?" s"+e.step:"")+(e.dist?" d"+e.dist:"")):undefined,finishers:c("combo_finish"),finTried:ev.filter(e=>e.type==="combo_punch"&&e.fin).length,rushed:ev.filter(e=>e.type==="combo_punch"&&e.rushed).length,kinds:ev.filter(e=>e.type==="clean_hit").reduce((m,e)=>{m[e.punch]=(m[e.punch]||0)+1;return m;},{}),leads:ev.filter(e=>e.type==="evaded").map(e=>e.lead),result:card.title,grade:card.grade,sec:Math.round((Date.now()-T0)/1000),hp:Math.round(s.hp),ehp:Math.round(s.ehp),dodges,evaded:c("evaded"),blocked:c("player_block")+c("arm_block"),punches:c("punch"),noPunch:c("release_no_punch"),landed:c("clean_hit"),enemyBlock:c("enemy_block"),taken:c("hit_taken"),openings:c("opening"),fps:await S.fps(),errors:S.errors.slice(0,2)});
+    out.matches.push({diff,strat,opp:s.opp,score:s.pw+":"+s.ew,rounds:(s.rounds||[]).map(r=>({w:r.won===true?"W":r.won===false?"L":"D",sec:r.sec,thrown:r.thrown,landed:r.landed,cap:Math.round(r.cap),ecap:Math.round(r.eCap)})),kd:s.kdE,kdTaken:s.kdP,late:ev.filter(e=>e.type==="evaded"&&e.late).length,tl:process.env.TL?ev.filter(e=>/^(whiff|punch|clean_hit|combo_punch|combo_finish|enemy_block|evaded|opening|knockdown|getup|enemy_attack)$/.test(e.type)).slice(0,90).map(e=>(e.t!=null?(+e.t).toFixed(2):"?")+" "+e.type+" "+(e.kind||e.punch||"")+(e.hand?" "+e.hand:"")+(e.step?" s"+e.step:"")+(e.dist?" d"+e.dist:"")):undefined,finishers:c("combo_finish"),finTried:ev.filter(e=>e.type==="combo_punch"&&e.fin).length,rushed:ev.filter(e=>e.type==="combo_punch"&&e.rushed).length,kinds:ev.filter(e=>e.type==="clean_hit").reduce((m,e)=>{m[e.punch]=(m[e.punch]||0)+1;return m;},{}),leads:ev.filter(e=>e.type==="evaded").map(e=>e.lead),result:card.title,grade:card.grade,sec:Math.round((Date.now()-T0)/1000),hp:Math.round(s.hp),ehp:Math.round(s.ehp),dodges,evaded:c("evaded"),blocked:c("player_block")+c("arm_block"),punches:c("punch"),noPunch:c("release_no_punch"),landed:c("clean_hit"),enemyBlock:c("enemy_block"),taken:c("hit_taken"),openings:c("opening"),fps:await S.fps(),errors:S.errors.slice(0,2)});
     await S.ctx.close();
   }
 }

@@ -63,7 +63,7 @@ try{
   check("快滑出拳造成傷害",end.ehp<100);
   check("回合結束（K.O. 或時間到）",end.ended===true);
   await page.waitForTimeout(2200);await page.click("#startBtn");await page.waitForTimeout(600);
-  const again=await snap();check("可重新開始",again.ended===false&&again.ehp===100);
+  const again=await snap();check("可重新開始（v26：可能是下一回合，血量上限最低 80）",again.ended===false&&again.ehp>=80);
   // 2026-11-28 操作 v2：放開才出拳、雙指快速左右滑＝閃身；第二階段：單指移手、墊步
   const inp=()=>page.evaluate(()=>window.__fightRuntime.snapshot().input);
   const drag=async(pts,dx,dy,steps,wait,release=true,hold=0)=>{await touch("touchStart",pts.map(p=>[...p]));if(hold)await page.waitForTimeout(hold);for(let i=1;i<=steps;i++){await touch("touchMove",pts.map(p=>[p[0]+dx*i/steps,p[1]+dy*i/steps,p[2]]));await page.waitForTimeout(wait);}if(release)await touch("touchEnd",[]);};
@@ -772,6 +772,37 @@ try{
     await tp("touchEnd",[[350,340,5]]);await p3.waitForTimeout(200);
     console.log("INFO  v21 single thumb into move zone "+JSON.stringify(e1.map(e=>e.type)));
     check("v25：單指快速甩過移動區不會鎖定成搖桿",!e1.some(e=>e.type==='move_zone'));
+    // v26：三戰兩勝＋耐力上限（對手凍結＝一直舉著護架）
+    {
+      const H=()=>p3.evaluate(()=>window.__fightRuntime.debugHuman());
+      const title=()=>p3.evaluate(()=>{const c=document.getElementById("card"),b=document.getElementById("startBtn");return {h:(c.querySelector("h1")||{}).textContent||"",next:!!(b&&b.dataset.next),shown:document.getElementById("overlay").style.display!=="none"};});
+      await p3.evaluate(()=>window.__fightRuntime.debugPlace(1.7));await p3.waitForTimeout(300);
+      const a=await H();
+      for(let k=0;k<6;k++){const x=k%2?640:200,id=k%2?7:6;await tp("touchStart",[[x,250,id]]);await p3.waitForTimeout(40);for(let i=1;i<=4;i++){await tp("touchMove",[[x,250-i*20,id]]);await p3.waitForTimeout(16);}await tp("touchEnd",[[x,170,id]]);await p3.waitForTimeout(420);}
+      const b=await H();
+      console.log("INFO  v26 stamina "+JSON.stringify({stam0:a.stam,cap0:a.cap,stam:+b.stam.toFixed(1),cap:+b.cap.toFixed(2)}));
+      check("v26：出拳會消耗肌耐力（不再幾乎免費）",a.stam===100&&b.stam<=90);
+      check("v26：被擋／揮空會扣耐力上限",a.cap===100&&b.cap<99.5&&b.cap>90);
+      await p3.evaluate(()=>window.__fightRuntime.debugEndRound(true));await p3.waitForTimeout(2200);
+      const c1=await H(),t1=await title();
+      check("v26：贏一回合不會結束比賽，出現「第 2 回合」按鈕",c1.ended&&!c1.over&&c1.pw===1&&c1.ew===0&&t1.shown&&t1.next&&/第 1 回合/.test(t1.h));
+      await p3.click("#startBtn");await p3.waitForTimeout(700);
+      const c2=await H();
+      check("v26：下一回合耐力上限延續、血量回滿",!c2.ended&&c2.round===2&&Math.abs(c2.cap-c1.cap)<.01&&Math.abs(c2.stam-c2.cap)<1.5&&c2.hp===100&&c2.ehp===100);
+      await p3.evaluate(()=>window.__fightRuntime.debugEndRound(true));await p3.waitForTimeout(2200);
+      const c3=await H(),t3=await title();
+      check("v26：先贏 2 回合＝比賽勝利",c3.over&&c3.pw===2&&/比賽勝利/.test(t3.h)&&!t3.next);
+      await p3.click("#startBtn");await p3.waitForTimeout(700);
+      const c4=await H();
+      check("v26：重新開始＝新的一場（回合、比數、耐力上限歸零）",!c4.ended&&c4.round===1&&c4.pw===0&&c4.cap===100);
+      await p3.evaluate(()=>window.__fightRuntime.debugEndRound(false));await p3.waitForTimeout(2200);await p3.click("#startBtn");await p3.waitForTimeout(700);
+      await p3.evaluate(()=>window.__fightRuntime.debugEndRound(true));await p3.waitForTimeout(2200);await p3.click("#startBtn");await p3.waitForTimeout(700);
+      const c5=await H();
+      check("v26：1：1 會打第 3 回合",!c5.ended&&c5.round===3&&c5.pw===1&&c5.ew===1);
+      await p3.evaluate(()=>window.__fightRuntime.debugEndRound(false));await p3.waitForTimeout(2200);
+      const c6=await H(),t6=await title();
+      check("v26：第 3 回合輸＝比賽落敗",c6.over&&c6.ew===2&&/比賽落敗/.test(t6.h));
+    }
     await p3.close();
   }
   check("沒有頁面錯誤",errors.length===0);

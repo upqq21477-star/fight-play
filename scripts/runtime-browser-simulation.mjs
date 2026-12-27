@@ -557,7 +557,7 @@ try{
   check("陀螺儀開著：閃身課說明改成歪手機，停格時寫「手機往哪邊歪」",/歪/.test(gyroCoach)&&gHold&&/手機往(左|右)歪/.test(gInfo.text));
   check("陀螺儀閃身課：照提示歪手機＝停格解除、閃過",gRes.ok&&gRes.evaded>=1&&!gRes.frozen);
   await page.evaluate(()=>window.__fightLab.exitTutorial(false));
-  // ===== v18：破綻（擋下→反擊）、破防、命中回饋（震動＋特效）、預設簡單、結算評價 =====
+  // ===== v18／v22：破綻（閃過→反擊；擋下不給）、破防、命中回饋（震動＋特效）、預設簡單、結算評價 =====
   {
     const p2=await browser.newPage({viewport:{width:844,height:390},hasTouch:true,isMobile:true});
     p2.on("pageerror",e=>errors.push("v18: "+e.message));
@@ -572,22 +572,37 @@ try{
     await p2.click("#startBtn");await p2.waitForTimeout(700);
     const L=[200,250,1],R=[640,250,2];
     let sawOpen=false,landed=false,fxSeen=false,blockedBefore=0;
-    for(let round=0;round<5&&!landed;round++){
-      await tp("touchStart",[L]);await tp("touchStart",[L,R]);
-      let open=false;for(let k=0;k<400&&!open;k++){await p2.waitForTimeout(25);open=await openNow();}
-      if(!open){await tp("touchEnd",[]);break;}
+    // v22：按住擋 3 拳——擋得住，但不會出現破綻
+    await tp("touchStart",[L]);await tp("touchStart",[L,R]);
+    let blockOpen=false,blocks=0;
+    for(let k=0;k<600&&blocks<3;k++){await p2.waitForTimeout(25);if(await openNow())blockOpen=true;blocks=(await ev2('player_block'))+(await ev2('arm_block'));}
+    await p2.waitForTimeout(500);if(await openNow())blockOpen=true;
+    console.log("INFO  v22 block "+JSON.stringify({blocks,blockOpen}));
+    check("v22：按住護架擋下對手 3 拳，不會出現「破綻！」（擋只是少受傷）",blocks>=3&&!blockOpen);
+    await tp("touchEnd",[]);await p2.waitForTimeout(200);
+    // 閃過（兩指同步快滑＝沒有陀螺儀時的閃身）→ 破綻 → 放開重按 → 出拳
+    const hs=()=>p2.evaluate(()=>window.__fightRuntime.debugHuman());
+    for(let round=0;round<6&&!landed;round++){
+      let id=10+round*4;const a=[200,250,id],b=[640,250,id+1];
+      await tp("touchStart",[a]);await tp("touchStart",[a,b]);
+      let go=false;for(let k=0;k<400&&!go;k++){await p2.waitForTimeout(20);const s=await hs();go=s.es==='windup'&&!s.feint&&s.et<.22;}
+      if(!go){await tp("touchEnd",[]);continue;}
+      const s0=await hs(),dir=s0.side>0?-1:1;
+      for(let i=1;i<=3;i++){await tp("touchMove",[[200+dir*30*i,250,id],[640+dir*30*i,250,id+1]]);await p2.waitForTimeout(16);}
+      let open=false;for(let k=0;k<50&&!open;k++){await p2.waitForTimeout(20);open=await openNow();}
+      await tp("touchEnd",[]);
+      if(!open){await p2.waitForTimeout(600);continue;}
       sawOpen=true;const h0=await ev2('clean_hit');blockedBefore=await ev2('enemy_block');
-      await tp("touchEnd",[[R[0],R[1],R[2]]]);// CDP：touchEnd 列出的是「放開的那一指」
-      await tp("touchStart",[L,[640,250,3]]);
-      for(let i=1;i<=4;i++){await tp("touchMove",[L,[640,250-i*20,3]]);await p2.waitForTimeout(16);}
-      await tp("touchEnd",[[640,170,3]]);
+      await tp("touchStart",[[640,250,id+2]]);await p2.waitForTimeout(30);
+      for(let i=1;i<=4;i++){await tp("touchMove",[[640,250-i*20,id+2]]);await p2.waitForTimeout(16);}
+      await tp("touchEnd",[[640,170,id+2]]);
       for(let k=0;k<40&&!landed;k++){await p2.waitForTimeout(20);landed=(await ev2('clean_hit'))>h0;}
       if(landed)fxSeen=await p2.evaluate(()=>document.querySelectorAll('#fx .fxBurst,#fx .fxNum').length>0);
-      await tp("touchEnd",[]);await p2.waitForTimeout(500);
+      await p2.waitForTimeout(500);
     }
     const buzz=await p2.evaluate(()=>window.__buzz);
     console.log("INFO  v18 counter "+JSON.stringify({sawOpen,landed,fxSeen,buzz:buzz.slice(0,10)}));
-    check("v18：按住護架擋下對手的拳後，出現「破綻！」提示",sawOpen);
+    check("v22：閃過對手的拳後，出現「破綻！」提示",sawOpen);
     check("v18：破綻中出直拳打得進去（v17 幾乎都被手臂攔下）",landed);
     check("v18：命中時畫面出現星爆／傷害數字",fxSeen);
     check("v18：命中時呼叫震動（打中的那一下 ≥ 40 毫秒）",buzz.some(b=>(Array.isArray(b)?b[0]:b)>=40));

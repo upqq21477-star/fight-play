@@ -9,7 +9,7 @@ export THREE_LOCAL_DIR=$PWD/node_modules/three   # 用本機的 three，不連 C
 
 | 檔案 | 做什麼 | 怎麼跑 |
 |---|---|---|
-| `runtime-browser-simulation.mjs` | 回歸測試：精準的機器輸入，檢查規則有沒有壞（129 項） | `node scripts/runtime-browser-simulation.mjs` |
+| `runtime-browser-simulation.mjs` | 回歸測試：精準的機器輸入，檢查規則有沒有壞（136 項） | `node scripts/runtime-browser-simulation.mjs` |
 | `human.mjs` | **真人模擬評測**：有反應時間、手抖、兩手不同步、滑不準、放開晚的「人」來操作 | 見下 |
 | `human-all.sh` + `human-report.py` | 三種玩家全跑一輪並彙整 | `scripts/human-all.sh out 20 2 && python3 scripts/human-report.py out` |
 | `devices.mjs` | 十種螢幕尺寸拍照，檢查版面 | `node scripts/devices.mjs` |
@@ -41,3 +41,4 @@ node scripts/human.mjs <novice|average|skilled> <gestures|gyro|lessons|match> [�
 **評測的限制（v19 犯過的錯）**：雲端模擬預設關陀螺儀，所以很容易把力氣花在拇指備援上。閃身、下潛的結論要以 `gyro` 那組為準；任何要改企劃書數值或規則的建議，先列出來給擁有者決定，不直接改預設值。
 
 - v26：`STRAT=mash` ＝完全不看對手、左右手一直甩的對照打法（用來確認亂打贏不了）；對打輸出多了 `score`（回合比數）與 `rounds`（每回合勝負、秒數、出拳、打中、耐力上限、對手體能）。一場最多 3 回合，逾時上限 330 秒。
+- v27：模擬的「歪手機」改成急翻（幅度與時間是假設值）；出拳時手機會晃一下（標準差 2.5 度）；陀螺儀手勢多一項「慢慢歪手機不該閃身」。對打預設開啟對手的閃身步（`SIDESTEP=0` 關掉）。回歸測試在模擬模式下預設關閉對手閃身步（避免隨機影響其他檢查），另有專門的檢查。

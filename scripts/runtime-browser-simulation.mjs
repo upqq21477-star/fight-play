@@ -417,11 +417,21 @@ try{
   const cam1=await page.evaluate(()=>window.__fightRuntime.debugPose().cam);
   console.log("INFO  gyro lean "+JSON.stringify({roll:+gy1.roll.toFixed(1),lateralCm:+(gy1.lateral*100).toFixed(1),viewRollDeg:+(gy1.viewRoll/D).toFixed(1),slips:gy1.slips,camShift:+V(cam0,cam1).toFixed(3)}));
   check("手機慢慢往右歪 8°＝頭往右移（連續）、畫面同步轉 8°（地平線保持水平）、還不到閃身",gy1.lateral>.03&&gy1.slips===0&&Math.abs(gy1.viewRoll/D+8)<.6&&V(cam0,cam1)>.02);
-  await sendOri(8,16,120);await page.waitForTimeout(80);
+  // v27 閃身步：只有急速翻轉才觸發；慢慢歪（一般側身）再多也不算
+  await sendOri(8,18,900);await page.waitForTimeout(80);
+  check("v27：慢慢歪到 18°（0.9 秒）不會閃身",(await page.evaluate(()=>window.__fightRuntime.snapshot())).gyro.slips===0);
+  await sendOri(18,0,900);await page.waitForTimeout(200);
+  check("v27：慢慢回正也不會閃身",(await page.evaluate(()=>window.__fightRuntime.snapshot())).gyro.slips===0);
+  const px0=(await page.evaluate(()=>window.__fightRuntime.snapshot())).player;
+  await sendOri(0,16,130);await page.waitForTimeout(80);
   const g2=await page.evaluate(()=>window.__fightRuntime.snapshot());
-  check("頭部側移超過門檻＝閃身一次（不用快速轉）",g2.gyro.slips===1&&g2.playerAction==="slip");
-  await sendOri(16,16,300);
+  check("v27：急速翻轉（0.13 秒翻 16°）＝閃身步一次",g2.gyro.slips===1&&g2.playerAction==="slip");
+  check("v27：閃身步有招式演出（字幕＋喊招事件）",(await page.evaluate(()=>JSON.parse(window.__fightLab.logPayload()).events.filter(e=>e.type==='skill'&&e.who==='player').length))>=1);
+  await sendOri(16,16,700);
+  const px1=(await page.evaluate(()=>window.__fightRuntime.snapshot())).player;
   check("一直歪著不會連續閃身",(await page.evaluate(()=>window.__fightRuntime.snapshot())).gyro.slips===1);
+  console.log("INFO  v27 step "+JSON.stringify({dx:+(px1.x-px0.x).toFixed(2),dz:+(px1.z-px0.z).toFixed(2)}));
+  check("v27：閃身步真的往旁邊踏一步，閃完位置留在那裡",Math.hypot(px1.x-px0.x,px1.z-px0.z)>.3);
   await page.waitForTimeout(700);
   check("遊戲中有「置中」按鈕",await page.evaluate(()=>!document.getElementById('gyroRecenterBtn').hidden));
   await page.click("#gyroRecenterBtn");await sendOri(16,16,100);
@@ -471,14 +481,16 @@ try{
   // 傾斜帶動的旋轉：出右手時手機往左歪＝轉身發力（拳更快、更重）；同時超過門檻也會閃身，拳照樣出
   const bp0=await logCount('body_power');
   await touch("touchStart",[[640,280,94]]);await sendOri(0,0,200);
+  // v27：拇指先開始甩，手機才跟著轉＝轉身發力；順序反過來（先急翻手機）＝閃身步
+  for(let i=1;i<=2;i++){await touch("touchMove",[[640-i*4,280-i*22,94]]);await page.waitForTimeout(16);}
   const tilt=sendOri(0,-14,140);
-  for(let i=1;i<=4;i++){await touch("touchMove",[[640-i*4,280-i*22,94]]);await page.waitForTimeout(16);}
+  for(let i=3;i<=4;i++){await touch("touchMove",[[640-i*4,280-i*22,94]]);await page.waitForTimeout(16);}
   await touch("touchEnd",[]);await tilt;await page.waitForTimeout(60);
   const sTurn=await page.evaluate(()=>window.__fightRuntime.snapshot());
   const bpTurn=await logLast('body_power');
   console.log("INFO  body turn "+JSON.stringify({bp:bpTurn,action:sTurn.playerAction,hands:sTurn.playerHands,n:(await logCount('body_power'))-bp0}));
   check("出右手時手機往左歪＝轉身發力：拳變快（動作時間變短）",!!bpTurn&&bpTurn.turn>=.3&&bpTurn.hand==='R');
-  check("陀螺儀閃身和出拳可以同時（邊閃邊打）",sTurn.playerAction==='slip'&&sTurn.playerHands.includes('R'));
+  check("v27：出拳中急翻手機＝轉身發力，不會變成閃身步（拳照樣出）",sTurn.playerAction!=='slip'&&sTurn.playerHands.includes('R'));
   await page.waitForTimeout(900);await sendOri(-14,0,300);await page.click("#gyroRecenterBtn");await sendOri(0,0,200);
   // v16：左手按住護架、右手甩出拳
   await page.evaluate(()=>window.__fightRuntime.debugPlace(1.6));await page.waitForTimeout(600);
@@ -772,6 +784,21 @@ try{
     await tp("touchEnd",[[350,340,5]]);await p3.waitForTimeout(200);
     console.log("INFO  v21 single thumb into move zone "+JSON.stringify(e1.map(e=>e.type)));
     check("v25：單指快速甩過移動區不會鎖定成搖桿",!e1.some(e=>e.type==='move_zone'));
+    // v27：對手的閃身步（你出拳的瞬間他跳開 → 揮空 → 他跳回來時雙手失控＝短暫破綻）
+    {
+      await p3.evaluate(()=>{window.__fightLab.TUNING_INPUT.E_SIDESTEP=1;window.__sidestepP=1;window.__fightRuntime.debugPlace(1.7);});await p3.waitForTimeout(400);
+      i0=await nEv();
+      await tp("touchStart",[[640,250,8]]);await p3.waitForTimeout(40);for(let i=1;i<=4;i++){await tp("touchMove",[[640,250-i*20,8]]);await p3.waitForTimeout(16);}await tp("touchEnd",[[640,170,8]]);
+      for(let k=0;k<40;k++){await p3.waitForTimeout(15);if(await p3.evaluate(()=>window.__fightRuntime.debugHuman().eside))break;}
+      await p3.evaluate(()=>window.__fightRuntime.debugFreezeEnemy(false));
+      let opened=false;for(let k=0;k<70&&!opened;k++){await p3.waitForTimeout(20);opened=await p3.evaluate(()=>{const h=window.__fightRuntime.debugHuman();return !h.eside&&h.open;});}
+      await p3.waitForTimeout(300);e1=await evs(i0);
+      console.log("INFO  v27 enemy sidestep "+JSON.stringify(e1.map(e=>e.type+(e.who?":"+e.who:""))));
+      check("v27：對手會用閃身步躲開你的拳（有招式演出）",e1.some(e=>e.type==='skill'&&e.who==='enemy'));
+      check("v27：被閃身步躲掉的拳＝揮空，不是打中也不是被擋",e1.some(e=>e.type==='whiff')&&!e1.some(e=>e.type==='clean_hit'||e.type==='enemy_block'));
+      check("v27：對手閃完雙手失控＝短暫破綻",opened);
+      await p3.evaluate(()=>{window.__sidestepP=null;window.__fightLab.TUNING_INPUT.E_SIDESTEP=0;window.__fightRuntime.debugFreezeEnemy(true);});await p3.waitForTimeout(1600);
+    }
     // v26：三戰兩勝＋耐力上限（對手凍結＝一直舉著護架）
     {
       const H=()=>p3.evaluate(()=>window.__fightRuntime.debugHuman());

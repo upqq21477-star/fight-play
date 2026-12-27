@@ -456,6 +456,18 @@ try{
   const logCount=t=>page.evaluate(t=>JSON.parse(window.__fightLab.logPayload()).events.filter(e=>e.type===t).length,t);
   const logLast=t=>page.evaluate(t=>{const a=JSON.parse(window.__fightLab.logPayload()).events.filter(e=>e.type===t);return a[a.length-1]||null;},t);
   await page.waitForTimeout(800);await sendOri(0,0,200);await page.click("#gyroRecenterBtn");await sendOri(0,0,150);
+  // v28：狗熊哆嗦毛（連續左右急翻三下）
+  {
+    await page.waitForTimeout(1200);
+    const b0=await page.evaluate(()=>window.__fightRuntime.debugHuman().nEv),st0=(await page.evaluate(()=>window.__fightRuntime.debugHuman())).stam;
+    await sendOri(0,16,100);await sendOri(16,-16,120);await sendOri(-16,16,120);await page.waitForTimeout(150);
+    const be=await page.evaluate(n=>window.__fightRuntime.debugEvents(n),b0),bh=await page.evaluate(()=>window.__fightRuntime.debugHuman());
+    console.log("INFO  v28 bear "+JSON.stringify({ev:be.map(e=>e.type+(e.name?":"+e.name:"")),bear:bh.bear,lock:bh.lock,stam:[st0,bh.stam]}));
+    check("v28：連續左右急翻三下＝狗熊哆嗦毛（有招式演出、雙手失控、扣耐力）",be.some(e=>e.type==='skill'&&e.name==='狗熊哆嗦毛')&&bh.bear&&bh.lock&&bh.stam<st0-10);
+    await page.waitForTimeout(1200);
+    check("v28：哆嗦毛搖完就結束（不會卡住）",!(await page.evaluate(()=>window.__fightRuntime.debugHuman())).bear);
+    await sendOri(16,0,700);await page.waitForTimeout(600);await page.click("#gyroRecenterBtn");await sendOri(0,0,150);
+  }
   const slips0=await logCount('slip');
   await touch("touchStart",[[200,280,91],[640,280,92]]);
   const keepOri=sendOri(0,0,900);await page.waitForTimeout(400);
@@ -798,6 +810,31 @@ try{
       check("v27：被閃身步躲掉的拳＝揮空，不是打中也不是被擋",e1.some(e=>e.type==='whiff')&&!e1.some(e=>e.type==='clean_hit'||e.type==='enemy_block'));
       check("v27：對手閃完雙手失控＝短暫破綻",opened);
       await p3.evaluate(()=>{window.__sidestepP=null;window.__fightLab.TUNING_INPUT.E_SIDESTEP=0;window.__fightRuntime.debugFreezeEnemy(true);});await p3.waitForTimeout(1600);
+    }
+    // v28：氣＋閃電五連鞭（氣滿時左右手快甩五下；前兩下照常出拳、第三下起是起手式、第五下發動）
+    {
+      const fl=async(x,id)=>{await tp("touchStart",[[x,250,id]]);await p3.waitForTimeout(24);for(let i=1;i<=3;i++){await tp("touchMove",[[x,250-i*26,id]]);await p3.waitForTimeout(16);}await tp("touchEnd",[[x,172,id]]);};
+      const hum=()=>p3.evaluate(()=>window.__fightRuntime.debugHuman());
+      await p3.evaluate(()=>{window.__fightRuntime.debugPlace(1.7);window.__fightRuntime.debugKi(100);});await p3.waitForTimeout(300);
+      i0=await nEv();
+      for(let i=0;i<4;i++){await fl(i%2?200:640,30+i);await p3.waitForTimeout(300);}
+      e1=await evs(i0);
+      check("v28：氣滿時用組合拳的節奏出拳，不會誤觸五連鞭",!e1.some(e=>e.type==='skill'||e.type==='whip_charge')&&(await hum()).ki===100&&e1.filter(e=>e.type==='punch').length===4);
+      await p3.waitForTimeout(900);await p3.evaluate(()=>{window.__fightRuntime.debugPlace(1.7);});await p3.waitForTimeout(200);
+      i0=await nEv();
+      // 雲端瀏覽器每次觸控指令都有延遲，甩不到真人的速度 → 這一段把「每下最多隔多久」放寬到 0.8 秒，只驗流程；速度門檻由上一項（慢慢打不觸發）把關
+      await p3.evaluate(()=>{window.__fightLab.TUNING_SKILL.WHIP_GAP=.8;});
+      for(let i=0;i<5;i++){await fl(i%2?200:640,40+i);await p3.waitForTimeout(50);}
+      await p3.waitForTimeout(1500);e1=await evs(i0);const hw=await hum();await p3.evaluate(()=>{window.__fightLab.TUNING_SKILL.WHIP_GAP=.26;});
+      console.log("INFO  v28 whip "+JSON.stringify({ev:e1.map(e=>e.type+(e.n?":"+e.n:"")+(e.name?":"+e.name:"")),ki:hw.ki,open:hw.open,es:hw.es}));
+      check("v28：氣滿時左右手快甩五下＝閃電五連鞭（前兩下出拳、後三下起手式）",e1.some(e=>e.type==='skill'&&e.name==='閃電五連鞭')&&e1.filter(e=>e.type==='whip_charge').length===3&&e1.filter(e=>e.type==='enemy_block'||e.type==='clean_hit'||e.type==='whiff').length<=2);
+      check("v28：五連鞭連打五下、最後一下破防、氣歸零",e1.filter(e=>e.type==='whip_hit'&&e.ok).length===5&&hw.ki===0&&e1.some(e=>e.type==='guard_break'));
+      await p3.evaluate(()=>window.__fightRuntime.debugFreezeEnemy(false));await p3.waitForTimeout(1500);await p3.evaluate(()=>{window.__fightRuntime.debugFreezeEnemy(true);window.__fightRuntime.debugPlace(1.7);});await p3.waitForTimeout(600);
+      i0=await nEv();
+      for(let i=0;i<5;i++){await fl(i%2?200:640,50+i);await p3.waitForTimeout(50);}
+      await p3.waitForTimeout(1200);e1=await evs(i0);
+      check("v28：氣沒滿時快甩五下＝普通（太急的）拳，不會放大招",!e1.some(e=>e.type==='skill'||e.type==='whip_charge'||e.type==='whip_hit'));
+      await p3.waitForTimeout(800);
     }
     // v26：三戰兩勝＋耐力上限（對手凍結＝一直舉著護架）
     {
